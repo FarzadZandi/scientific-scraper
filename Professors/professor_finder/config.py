@@ -13,15 +13,28 @@ DEFAULTS = {
     "contact_email": "",
     "search_api": {"provider": "none", "api_key": "", "max_queries_per_run": 200},
     "topics": {},
-    "core_journals_only": True,
+    "core_journals_only": True,         # true, false or auto (per country, see auto_core_min_share)
+    "auto_core_min_share": 0.15,
     "from_year": 2019,
     "to_year": 2026,
     "fit_terms": {},
+    "topic_weights": {},
     "country_groups": [],
+    # hard floors: below these a person is not listed
+    "floor_field_works": 1,
+    "floor_field_share": 0.0,
+    "floor_h_index": 0,
+    # targets: missing one lowers the Supervisor score (they no longer remove anyone)
     "min_field_works": 3,
     "min_field_share": 0.15,
     "min_h_index": 6,
     "exclude_ranks": ["PhD candidate", "Early career (est.)", "Emeritus / retired"],
+    "supervisor_score": {},
+    "discovery": {"max_pages_per_batch": 0, "author_profiles": True, "author_profiles_min_works": 3,
+                  "institution_lists": "auto", "institutions_per_country": 20, "lookup_min_field_works": 1},
+    "enrich_per_country": "auto",
+    "max_run_cost_usd": 0,
+    "track_new": True,
     "enrich": {"orcid": True, "wikidata": True, "key_papers": True, "latest_paper": True},
     "known_contacts_file": "known_contacts.csv",
     "output_dir": "output",
@@ -58,7 +71,40 @@ def load(path: Path) -> dict:
         p = Path(str(cfg[k]))
         cfg[k] = p if p.is_absolute() else base / p
     cfg["topic_ids"], cfg["topic_names"], cfg["topic_groups"] = flatten_topics(cfg["topics"])
+    cfg["core_journals_only"] = journals_mode(cfg.get("core_journals_only", True))
+    cfg["topic_weight"], cfg["topic_tier"] = topic_weight_map(cfg.get("topic_weights"))
     return cfg
+
+
+def journals_mode(value):
+    """core_journals_only as True, False or "auto" (YAML may give yes/no or a string)."""
+    if isinstance(value, bool):
+        return value
+    v = str(value if value is not None else "true").strip().lower()
+    if v == "auto":
+        return "auto"
+    return v not in ("false", "no", "off", "0")
+
+
+def topic_weight_map(raw) -> tuple[dict, dict]:
+    """topic_weights ({T123: {weight: 0.8, tier: core}} or {T123: 0.8}) as {id: weight 0-1}, {id: tier}."""
+    weights, tiers = {}, {}
+    if not isinstance(raw, dict):
+        return weights, tiers
+    for tid, spec in raw.items():
+        tier = ""
+        if isinstance(spec, dict):
+            value, tier = spec.get("weight", 1.0), spec.get("tier") or ""
+        else:
+            value = spec
+        try:
+            w = float(value)
+        except (TypeError, ValueError):
+            continue
+        tid = str(tid).strip()
+        weights[tid] = min(1.0, max(0.0, w))
+        tiers[tid] = str(tier)
+    return weights, tiers
 
 
 def resolve_cache_dir(value, base: Path, tool: str) -> tuple[Path, str]:

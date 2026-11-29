@@ -10,14 +10,15 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from . import countries as country_names
+from .finder import RECENT_PLACEMENT, REGION_ORDER, order_people
+
 HEADER_FILL = PatternFill("solid", fgColor="1F3864")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
 LINK_FONT = Font(color="0563C1", underline="single")
 WRAP = Alignment(wrap_text=True, vertical="top")
 TOP = Alignment(vertical="top")
 
-REGION_ORDER = ["Europe", "North America", "Oceania", "Asia", "Middle East and North Africa",
-                "Latin America", "Sub-Saharan Africa", "Other"]
 
 COLUMNS = [
     # header, width, key
@@ -27,6 +28,7 @@ COLUMNS = [
     ("Institution type", 16, "institution_type"),
     ("City", 14, "city"),
     ("Name", 26, "name"),
+    ("Supervisor score (0-100)", 11, "supervisor_score"),
     ("Rank", 30, "rank"),
     ("Rank source", 18, "rank_source"),
     ("Role title (ORCID)", 30, "role_title"),
@@ -41,6 +43,8 @@ COLUMNS = [
     ("h-index", 8, "h_index"),
     ("Citations", 10, "cited_by"),
     ("Career start", 9, "first_year"),
+    ("Why listed", 60, "why_listed"),
+    ("Found by", 18, "found_by"),
     ("Key recent field paper", 55, "key_paper"),
     ("Latest field paper", 55, "latest_paper"),
     ("ORCID", 11, "orcid"),
@@ -80,7 +84,8 @@ def _paper_text(p: dict) -> str:
     return f"{p['title']} ({', '.join(b for b in bits if b)})"
 
 
-def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str]) -> Path:
+def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
+          country_stats: dict | None = None, estimate: dict | None = None) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
@@ -90,11 +95,8 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str]) ->
     headers = [h.format(from_year=from_year) for h, _, _ in COLUMNS]
     _header(ws, headers, [w for _, w, _ in COLUMNS])
 
-    def sort_key(p):
-        r = REGION_ORDER.index(p.region) if p.region in REGION_ORDER else len(REGION_ORDER)
-        return (r, p.country, -p.fit, -p.field_works, -p.h_index)
-
-    people = sorted(people, key=sort_key)
+    people = order_people(people)
+    country_stats = country_stats or {}
     status_dv = DataValidation(type="list", formula1='"To read,Interesting,Contacted,Replied,Not relevant"',
                                allow_blank=True)
     ws.add_data_validation(status_dv)
@@ -117,6 +119,9 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str]) ->
             elif key == "latest_paper":
                 _link(cell, (p.latest_paper or {}).get("url", ""), _paper_text(p.latest_paper))
                 cell.alignment = WRAP
+            elif key == "why_listed":
+                cell.value = p.why_listed or ""
+                cell.alignment = WRAP
             elif key == "orcid":
                 _link(cell, f"https://orcid.org/{p.orcid}" if p.orcid else "", "ORCID")
             elif key == "scholar":
@@ -128,25 +133,41 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str]) ->
             else:
                 v = getattr(p, key, "")
                 cell.value = v if v is not None else ""
-        status_dv.add(ws.cell(row=r, column=[k for _, _, k in COLUMNS].index("status") + 1))
+    status_col = get_column_letter([k for _, _, k in COLUMNS].index("status") + 1)
+    status_dv.add(f"{status_col}2:{status_col}{max(2, len(people) + 1)}")    # one range: fast for long lists
     ws.auto_filter.ref = f"A1:{get_column_letter(len(COLUMNS))}{max(2, len(people) + 1)}"
 
     # By country
     wc = wb.create_sheet("By country")
-    _header(wc, ["Country", "Region", "Professors", "Verified LinkedIn", "Top institutions (count)"],
-            [18, 14, 11, 11, 90])
+    _header(wc, ["Country", "Region", "Professors", "Verified LinkedIn", "Top institutions (count)",
+                 "Passed the floors", "Shown (after the cap)", "Cap per country", "Journals used",
+                 "Author lists read in full", "Found by (people who passed)"],
+            [18, 14, 11, 11, 90, 11, 11, 10, 22, 11, 40])
     by_country = defaultdict(list)
     for p in people:
-        by_country[(p.region, p.country)].append(p)
+        by_country[(p.region, p.country, p.country_code)].append(p)
+    listed = {k[2] for k in by_country}
+    for cc in country_stats:
+        if cc not in listed:
+            by_country[(country_names.region(cc), country_names.name(cc), cc)] = []
     rows = sorted(by_country.items(), key=lambda kv: (REGION_ORDER.index(kv[0][0])
                                                       if kv[0][0] in REGION_ORDER else 99, -len(kv[1])))
-    for r, ((reg, ctry), lst) in enumerate(rows, 2):
+    for r, ((reg, ctry, cc), lst) in enumerate(rows, 2):
         top = Counter(p.institution for p in lst).most_common(6)
+        st = country_stats.get(cc) or {}
+        journals, share = st.get("journals", ""), st.get("core_share")
+        if journals and share is not None:
+            journals += f" ({100 * share:.0f}% of field works in core journals)"
+        cap = st.get("cap")
         vals = [ctry, reg, len(lst), sum(1 for p in lst if p.linkedin_url),
-                "; ".join(f"{i} ({n})" for i, n in top)]
+                "; ".join(f"{i} ({n})" for i, n in top),
+                st.get("passed_final", st.get("passed", "")), st.get("shown", len(lst)),
+                ("no cap" if cap == 0 else cap) if cap is not None else "", journals,
+                ("yes" if st.get("complete") else "no") if "complete" in st else "",
+                "; ".join(f"{k} {v}" for k, v in (st.get("found_by") or {}).items())]
         for c, v in enumerate(vals, 1):
             wc.cell(row=r, column=c, value=v).alignment = TOP
-    wc.auto_filter.ref = f"A1:E{max(2, len(rows) + 1)}"
+    wc.auto_filter.ref = f"A1:K{max(2, len(rows) + 1)}"
 
     # Institutions
     wi = wb.create_sheet("Institutions")
@@ -163,36 +184,57 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str]) ->
 
     # Topics
     wt = wb.create_sheet("Topics used")
-    _header(wt, ["Theme", "OpenAlex topic", "Topic name"], [22, 14, 60])
+    weights, tiers = cfg.get("topic_weight") or {}, cfg.get("topic_tier") or {}
+    _header(wt, ["Theme", "OpenAlex topic", "Topic name", "Weight", "Tier"], [22, 14, 60, 9, 11])
     for r, tid in enumerate(cfg["topic_ids"], 2):
-        wt.cell(row=r, column=1, value=cfg["topic_groups"].get(tid, ""))
+        wt.cell(row=r, column=1, value=(cfg.get("topic_groups") or {}).get(tid, ""))
         _link(wt.cell(row=r, column=2), f"https://openalex.org/topics/{tid}", tid)
-        wt.cell(row=r, column=3, value=cfg["topic_names"].get(tid, ""))
+        wt.cell(row=r, column=3, value=(cfg.get("topic_names") or {}).get(tid, ""))
+        wt.cell(row=r, column=4, value=weights.get(tid, 1.0))
+        wt.cell(row=r, column=5, value=tiers.get(tid, ""))
 
     # Read me
     wr = wb.create_sheet("Read me")
     wr.column_dimensions["A"].width = 120
+    mode = cfg.get("core_journals_only")
+    mode_text = {True: "core journals only", False: "all journals"}.get(mode, "auto (per country, see 'By country')")
+    est = (estimate or {}).get("usd") or {}
     lines = [
         f"Professor finder output, created {date.today().isoformat()}",
         "",
-        "What this is: researchers whose recent journal papers (OpenAlex primary topic) fall in the field topics "
-        "listed on the 'Topics used' sheet, grouped by the country of their current institution.",
-        f"Window: papers published {cfg.get('from_year')}-{cfg.get('to_year')}; "
-        f"core journals only: {'yes' if cfg.get('core_journals_only') else 'no'}; "
-        f"minimum field papers: {cfg.get('min_field_works')}; minimum h-index: {cfg.get('min_h_index')}.",
+        "What this is: researchers whose recent papers (OpenAlex primary topic) fall in the field topics "
+        "listed on the 'Topics used' sheet, grouped by the country of their current institution and sorted by "
+        "Supervisor score within each country.",
+        f"Window: papers published {cfg.get('from_year')}-{cfg.get('to_year')}; journals: {mode_text}. "
+        f"Hard floors: at least {float(cfg.get('floor_field_works', 1)):g} field paper(s), field share "
+        f"{float(cfg.get('floor_field_share', 0)):g}, h-index {float(cfg.get('floor_h_index', 0)):g}. "
+        f"Targets (missing one costs points, nobody is removed): {cfg.get('min_field_works')} field papers, "
+        f"field share {cfg.get('min_field_share')}, h-index {cfg.get('min_h_index')}.",
         "",
         "How to read the columns",
+        "Supervisor score (0-100): how likely the person can supervise a PhD in your field. It adds up field "
+        "papers (topic weights count), the share of the person's main topics in the field, fit to your profile, "
+        "rank evidence (ORCID role title, else an estimate; universities of applied sciences and non-academic "
+        "employers count less), h-index and papers in the last three years. 'Why listed' gives the numbers.",
+        "Found by: 'country list' = among all authors of the field's papers with an author in the country; "
+        "'institution list' = among the authors at the country's most active institutions (institution database); "
+        "'author profiles' = the OpenAlex profile lists a field topic and a last known institution in the country.",
         "Rank: from the ORCID role title when the person keeps ORCID up to date; otherwise an estimate from "
-        "career length and h-index, marked (est.). Treat estimates as a hint, not a fact.",
+        "career length and h-index, marked (est.). Treat estimates as a hint, not a fact. Only a rank stated in "
+        "ORCID removes a person (exclude_ranks); an estimated one lowers the score.",
+        f"'{RECENT_PLACEMENT}' in 'Why listed': OpenAlex gives a last known institution in another country, but "
+        "the person's 2025-26 papers name an institution in this country. Please check.",
         "LinkedIn: 'Profile' is a verified profile URL (from ORCID, Wikidata or a checked web-search match; see "
         "'LinkedIn source'). 'Search' opens a LinkedIn people search for the name and institution; sign in to "
         "LinkedIn first. 'LinkedIn via Google' runs the same search on Google, which often finds the profile directly.",
         "Fit to my profile: keyword hits of your 'fit_terms' in the person's field-paper titles, scaled 0-100.",
-        "Key recent field paper: the highest-cited field paper found in the citation search.",
-        "Latest field paper: the newest dated work found in the selected topics and year range. "
-        "If the dedicated lookup is disabled or the budget runs out, the tool uses papers already found.",
+        "Key recent field paper: the most cited field paper in the window. Latest field paper: the newest one. "
+        "Both, and the exact field-paper count, are read for each country's best-scored people; for the others "
+        "the count comes from the country lists (or is estimated from the profile, see 'Why listed').",
         "Already known: the name or ID is in known_contacts.csv. New since last run: first time in the list.",
         "My status: a drop-down you can use to track outreach.",
+        "By country: how many people passed the floors, how many are shown after the cap (max_per_country), "
+        "which journals were used and whether every page of the author lists was read.",
         "",
         "Sources: OpenAlex (CC0), ORCID public API, Wikidata. LinkedIn is not scraped.",
         "",
@@ -200,7 +242,9 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str]) ->
         f"Professors listed: {len(people)}",
         f"HTTP requests: {stats.get('requests', 0)}; served from cache: {stats.get('cache_hits', 0)}; "
         f"errors: {stats.get('errors', 0)}",
-        f"OpenAlex cost of this run: ${stats.get('openalex_cost_usd', 0):.4f}",
+        f"OpenAlex cost of this run: ${stats.get('openalex_cost_usd', 0):.4f}"
+        + (f" (estimated before the run: up to ${est['total']:.2f} before cached answers)"
+           if est.get("total") is not None else ""),
     ] + ([""] + ["Note: " + n for n in notes] if notes else [])
     for r, line in enumerate(lines, 1):
         cell = wr.cell(row=r, column=1, value=line)

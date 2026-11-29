@@ -1,11 +1,27 @@
-import sys, json, re, tempfile, shutil
+"""Offline tests for the professor finder. All web traffic is faked.
+
+Part 1 is the original end-to-end check (Kammerlander, Kraus in IT, low field share, key and latest paper,
+workbook). Part 2 uses a small fake OpenAlex that answers from a corpus of works and authors: cursor pages,
+the auto journals rule, soft floors and targets, the cap after scoring, topic weights, placement by recent
+papers, ORCID-only rank exclusion, institution lists, author profiles, the run budget and the workbook."""
+import json
+import re
+import shutil
+import sys
+import tempfile
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
 ROOT = Path(__file__).resolve().parent.parent / "Professors"
 sys.path.insert(0, str(ROOT))
-from professor_finder import config as config_mod, excel
-from professor_finder.finder import Finder
-from professor_finder.http import Http
+from openpyxl import load_workbook  # noqa: E402
 
+from professor_finder import config as config_mod, excel, institution_db, openalex as oa_mod  # noqa: E402
+from professor_finder.finder import Finder, order_people, to_dicts  # noqa: E402
+from professor_finder.http import Http  # noqa: E402
+
+
+# ============================================================================ part 1: original scenario
 def author(aid, name, orcid, inst, cc, h, works, topics, aff_years):
     return {"id": f"https://openalex.org/{aid}", "display_name": name, "orcid": f"https://orcid.org/{orcid}" if orcid else None,
             "works_count": works, "cited_by_count": h*60, "summary_stats": {"h_index": h, "i10_index": h*2},
@@ -27,46 +43,70 @@ A = {
       [("T88888", "Oncology", 400), ("T10058", "Entrepreneurship Studies and Influences", 5)], [2000, 2026]),
 }
 
+PAPERS = [
+    {"id": "https://openalex.org/W1", "doi": "https://doi.org/10.1/x", "display_name": "Digital transformation in family firms and SMEs",
+     "publication_year": 2021, "publication_date": "2021-03-01", "cited_by_count": 300, "primary_topic": {"id": "https://openalex.org/T11843"},
+     "primary_location": {"source": {"display_name": "Journal of Business Venturing"}}},
+    {"id": "https://openalex.org/W2", "doi": None, "display_name": "Startup incubators and entrepreneurial ecosystems",
+     "publication_year": 2025, "publication_date": "2025-01-10", "cited_by_count": 10, "primary_topic": {"id": "https://openalex.org/T10058"},
+     "primary_location": {"source": {"display_name": "Research Policy"}}},
+    {"id": "https://openalex.org/W3", "display_name": "Off-field paper", "publication_year": 2026, "publication_date": "2026-11-01",
+     "cited_by_count": 999, "primary_topic": {"id": "https://openalex.org/T99999"}},
+    {"id": "https://openalex.org/W9", "display_name": "New field paper", "publication_year": 2026, "publication_date": "2026-06-08",
+     "cited_by_count": 30, "primary_topic": {"id": "https://openalex.org/T11843"}},
+    {"id": "https://openalex.org/W10", "display_name": "Newest field paper", "publication_year": 2026, "publication_date": "2026-10-06",
+     "cited_by_count": 0, "primary_topic": {"id": "https://openalex.org/T10910"}},
+]
+
+
 class FakeHttp(Http):
     def get_json(self, url, params=None, headers=None, max_age_days=None, retries=4):
         full = self.build_url(url, params)
         self.stats["requests"] += 1
+        if "group_by=authorships.countries" in full:
+            return {"group_by": [{"key": "https://openalex.org/countries/DE", "count": 500}]}
         if "group_by=authorships.author.id" in full:
             assert "authorships.institutions.country_code:de" in full
             n_topics = full.split("primary_topic.id:")[1].split(",")[0].count("|") + 1
             assert n_topics <= 10, n_topics
+            assert "cursor" not in full, "no key: first page only"
             return {"group_by": [{"key": f"https://openalex.org/{k}", "key_display_name": v["display_name"], "count": c}
                                  for (k, v), c in zip(A.items(), [82, 78, 66, 63, 40])]}
-        if "/authors?" in full:
+        if "/authors?" in full and "openalex:" in full:
             ids = re.search(r"openalex:([A0-9|]+)", full).group(1).split("|")
+            assert len(ids) <= 100
             return {"results": [A[i] for i in ids if i in A]}
+        if "/authors?" in full and "last_known_institutions.country_code:de" in full:
+            assert "topics.id:" in full
+            return {"results": []}
         if "/institutions?" in full:
             return {"results": [{"id": "https://openalex.org/I84340266", "display_name": "WHU", "type": "education",
                                   "homepage_url": "https://www.whu.edu/", "geo": {"city": "Vallendar"}}]}
         if "/works?" in full and "author.id:" in full:
-            if params["sort"].startswith("publication_date"):
-                chunk = full.split("primary_topic.id:")[1].split(",")[0].split("|")
-                assert len(chunk) <= 10 and params["per-page"] == 1
-                assert "primary_location.source.is_core:true" in full and "publication_date" in params["select"]
-                is_first_chunk = "T11843" in chunk
-                return {"results": [{
-                    "id": "https://openalex.org/W9" if is_first_chunk else "https://openalex.org/W10",
-                    "display_name": "New field paper" if is_first_chunk else "Newest field paper",
-                    "publication_year": 2026,
-                    "publication_date": "2026-06-08" if is_first_chunk else "2026-10-06",
-                    "cited_by_count": 30 if is_first_chunk else 0,
-                }]}
-            assert "primary_topic.id" not in full
-            aid = re.search(r"author.id:(A\d+)", full).group(1)
-            return {"results": [
-                {"id": "https://openalex.org/W1", "doi": "https://doi.org/10.1/x", "display_name": "Digital transformation in family firms and SMEs", "publication_year": 2021, "cited_by_count": 300, "primary_topic": {"id": "https://openalex.org/T11843"}, "primary_location": {"source": {"display_name": "Journal of Business Venturing"}}},
-                {"id": "https://openalex.org/W2", "doi": None, "display_name": "Startup incubators and entrepreneurial ecosystems", "publication_year": 2025, "cited_by_count": 10, "primary_topic": {"id": "https://openalex.org/T10058"}, "primary_location": {"source": {"display_name": "Research Policy"}}}, {"id": "https://openalex.org/W3", "display_name": "Off-field paper", "publication_year": 2026, "cited_by_count": 999, "primary_topic": {"id": "https://openalex.org/T99999"}}]}
+            # one date-sorted query per group of authors, filtered locally by the finder
+            assert params["sort"].startswith("publication_date") and "authorships" in params["select"]
+            assert "primary_topic.id" not in full and "primary_location.source.is_core:true" in full
+            ids = re.search(r"author\.id:([A0-9|]+)", full).group(1).split("|")
+            out = []
+            for w in sorted(PAPERS, key=lambda w: w["publication_date"], reverse=True):
+                out.append({**w, "authorships": [{"author": {"id": f"https://openalex.org/{i}"}, "institutions": []} for i in ids]})
+            return {"results": out, "meta": {"count": len(out)}}
         if "pub.orcid.org" in full:
             return {"person": {"researcher-urls": {"researcher-url": [{"url-name": "LinkedIn", "url": {"value": "https://www.linkedin.com/in/nadine-kammerlander"}}]}, "keywords": {"keyword": []}},
                     "activities-summary": {"employments": {"affiliation-group": [{"summaries": [{"employment-summary": {"role-title": "Chairholder, Director", "department-name": "Chair of Family Business", "organization": {"name": "WHU"}, "start-date": {"year": {"value": "2016"}}, "end-date": None}}]}]}}}
         if "wikidata" in full:
             return {"results": {"bindings": []}}
         raise AssertionError("unexpected url " + full)
+
+
+def use(finder, http):
+    finder.http = http
+    finder.oa.http = http
+    finder.orcid.http = http
+    finder.wikidata.http = http
+    finder.search.http = http
+    return finder
+
 
 tmp = Path(tempfile.mkdtemp())
 test_config = tmp / "professors_config.yaml"
@@ -80,29 +120,450 @@ test_config.write_text(
 cfg = config_mod.load(test_config)
 cfg["cache_dir"] = tmp / "cache"; cfg["output_dir"] = tmp / "out"
 cfg["country_groups"] = [{"name": "Europe", "countries": ["DE"], "max_per_country": 3}]
-f = Finder(cfg, log=print)
-f.http = FakeHttp(cfg["cache_dir"], "test")
-f.oa.http = f.http; f.orcid.http = f.http; f.wikidata.http = f.http; f.search.http = f.http
+f = use(Finder(cfg, log=print), FakeHttp(cfg["cache_dir"], "test"))
 people = f.run()
 for p in people:
-    print(p.name, "|", p.institution, "|", p.rank, "|", p.rank_source, "|", p.linkedin_source, "|", p.fit, p.fit_themes, "|", p.key_paper.get("title"), "|", p.latest_paper.get("year"))
+    print(p.name, "|", p.institution, "|", p.rank, "|", p.supervisor_score, "|", p.linkedin_source, "|", p.fit, p.fit_themes, "|", p.key_paper.get("title"), "|", p.latest_paper.get("year"))
 names = [p.name for p in people]
 assert "Sascha Kraus" not in names, "Kraus is in IT, must not appear under DE"
-assert "Med Person" not in names, "low field share must be excluded"
+assert "Med Person" not in names, "a low field share ranks last and falls under the cap of 3"
 assert len(people) <= 3
 k = [p for p in people if p.name.startswith("Nadine")][0]
 assert k.rank == "Professor" and k.linkedin_source.startswith("ORCID") and k.linkedin_url.endswith("kammerlander")
 assert k.city == "Vallendar" and k.first_year == 2010
 assert k.key_paper["title"] == "Digital transformation in family firms and SMEs"
 assert k.latest_paper["title"] == "Newest field paper"
-x = excel.write(people, cfg, tmp / "out" / "test.xlsx", f.http.stats, f.notes)
-from openpyxl import load_workbook
+assert people == order_people(people) and people[0].supervisor_score >= people[-1].supervisor_score
+assert f.country_stats["DE"]["passed"] == 4 and f.country_stats["DE"]["shown"] == 3
+x = excel.write(people, cfg, tmp / "out" / "test.xlsx", f.http.stats, f.notes, country_stats=f.country_stats,
+                estimate=f.cost_estimate)
 wb = load_workbook(x)
 print(wb.sheetnames)
 ws = wb["Professors"]
 hdr = [c.value for c in ws[1]]
 print(hdr)
+for col in ("Supervisor score (0-100)", "Why listed", "Found by", "Name", "Rank", "Fit to my profile (0-100)"):
+    assert col in hdr, col
 li_col = hdr.index("LinkedIn") + 1
 print("LinkedIn cell:", ws.cell(row=2, column=li_col).value, ws.cell(row=2, column=li_col).hyperlink.target)
+bc = [c.value for c in wb["By country"][1]]
+assert "Passed the floors" in bc and "Shown (after the cap)" in bc
+row = [c.value for c in wb["By country"][2]]
+assert row[bc.index("Passed the floors")] == 4 and row[bc.index("Shown (after the cap)")] == 3
+print("part 1 OK")
+
+
+# ============================================================================ part 2: fake OpenAlex corpus
+def short(x):
+    return str(x or "").rstrip("/").split("/")[-1]
+
+
+def parse_filter(flt):
+    out = {}
+    for part in (flt or "").split(","):
+        k, _, v = part.partition(":")
+        if k:
+            out[k] = v
+    return out
+
+
+class World:
+    """Institutions, authors and works; answers the OpenAlex queries the finder makes."""
+
+    def __init__(self):
+        self.inst, self.authors, self.works, self.roles = {}, {}, [], {}
+        self.group_page, self.list_page, self.works_page = 2, 2, 10
+        self.calls = []
+
+    def dehydrate(self, iid):
+        i = self.inst[iid]
+        return {k: i[k] for k in ("id", "display_name", "country_code", "type")}
+
+    def add_inst(self, iid, name, cc, typ="education", city="City"):
+        self.inst[iid] = {"id": f"https://openalex.org/{iid}", "display_name": name, "country_code": cc, "type": typ,
+                          "geo": {"city": city}, "homepage_url": f"https://{iid.lower()}.example.org"}
+
+    def add_author(self, aid, name, lki, h, works_count, topics, aff=(), orcid=None, counts=None):
+        self.authors[aid] = {
+            "id": f"https://openalex.org/{aid}", "display_name": name,
+            "orcid": f"https://orcid.org/{orcid}" if orcid else None, "works_count": works_count,
+            "cited_by_count": h * 50, "summary_stats": {"h_index": h},
+            "last_known_institutions": [self.dehydrate(i) for i in lki],
+            "affiliations": [{"institution": self.dehydrate(i), "years": list(ys)} for i, ys in aff],
+            "topics": [{"id": f"https://openalex.org/{t}", "display_name": f"Topic {t}", "count": c} for t, c in topics],
+            "counts_by_year": counts if counts is not None else [{"year": y, "works_count": 3} for y in range(2017, 2027)]}
+
+    def add_work(self, wid, title, date, topic, authors, cites=0, core=True):
+        self.works.append({
+            "id": f"https://openalex.org/{wid}", "doi": None, "display_name": title,
+            "publication_year": int(date[:4]), "publication_date": date, "cited_by_count": cites,
+            "primary_topic": {"id": f"https://openalex.org/{topic}"},
+            "primary_location": {"source": {"display_name": "Journal", "is_core": core}},
+            "authorships": [{"author": {"id": f"https://openalex.org/{a}"},
+                             "institutions": [self.dehydrate(i)] if i else []} for a, i in authors]})
+
+    # -------------------------------------------------------------- matching
+    def match(self, w, f):
+        if "primary_topic.id" in f and short(w["primary_topic"]["id"]) not in f["primary_topic.id"].split("|"):
+            return False
+        if "publication_year" in f:
+            y0, y1 = map(int, f["publication_year"].split("-"))
+            if not y0 <= w["publication_year"] <= y1:
+                return False
+        if f.get("primary_location.source.is_core") == "true" and not w["primary_location"]["source"]["is_core"]:
+            return False
+        insts = [i for a in w["authorships"] for i in a["institutions"]]
+        if "authorships.institutions.country_code" in f:
+            if not any(i["country_code"].lower() == f["authorships.institutions.country_code"] for i in insts):
+                return False
+        if "authorships.institutions.id" in f:
+            want = set(f["authorships.institutions.id"].split("|"))
+            if not any(short(i["id"]) in want for i in insts):
+                return False
+        if "author.id" in f:
+            want = set(f["author.id"].split("|"))
+            if not any(short(a["author"]["id"]) in want for a in w["authorships"]):
+                return False
+        return True
+
+    def page(self, items, p, size, keyed):
+        """(slice, next cursor) for cursor paging, or the first page without a cursor."""
+        if "cursor" in p:
+            start = 0 if p["cursor"] == "*" else int(p["cursor"][1:])
+            end = start + size
+            return items[start:end], (f"o{end}" if end < len(items) else None)
+        if "page" in p:
+            start = (int(p["page"]) - 1) * size
+            return items[start:start + size], None
+        return items[:size], None
+
+    def answer(self, url, params):
+        p = dict(params or {})
+        path = urlsplit(url).path
+        self.calls.append((path, {k: v for k, v in p.items() if k != "api_key"}))
+        f = parse_filter(p.get("filter"))
+        per = int(p.get("per-page", 25))
+        if path == "/works" and p.get("group_by") == "authorships.countries":
+            counts = {}
+            for w in self.works:
+                if self.match(w, f):
+                    for cc in {i["country_code"] for a in w["authorships"] for i in a["institutions"]}:
+                        counts[cc] = counts.get(cc, 0) + 1
+            groups = [{"key": f"https://openalex.org/countries/{cc}", "key_display_name": cc, "count": n}
+                      for cc, n in sorted(counts.items(), key=lambda kv: -kv[1])]
+            return {"meta": {"count": sum(1 for w in self.works if self.match(w, f))}, "group_by": groups}
+        if path == "/works" and p.get("group_by") == "authorships.author.id":
+            counts, names = {}, {}
+            hits = [w for w in self.works if self.match(w, f)]
+            for w in hits:
+                for a in {short(x["author"]["id"]) for x in w["authorships"]}:
+                    counts[a] = counts.get(a, 0) + 1
+                    names[a] = self.authors.get(a, {}).get("display_name", a)
+            keyed = "cursor" in p
+            order = sorted(counts, key=(lambda a: a) if keyed else (lambda a: (-counts[a], a)))
+            groups = [{"key": f"https://openalex.org/{a}", "key_display_name": names[a], "count": counts[a]} for a in order]
+            chunk, nxt = self.page(groups, p, min(per, self.group_page), keyed)
+            return {"meta": {"count": len(hits), "next_cursor": nxt, "groups_count": len(chunk)}, "group_by": chunk}
+        if path == "/authors" and "openalex" in f:
+            ids = f["openalex"].split("|")
+            assert len(ids) <= oa_mod.LOOKUP_BATCH
+            return {"results": [self.authors[i] for i in ids if i in self.authors]}
+        if path == "/authors" and "last_known_institutions.country_code" in f:
+            cc, tids = f["last_known_institutions.country_code"], set(f["topics.id"].split("|"))
+            assert len(tids) <= 10
+            minw = int(f["works_count"][1:]) + 1 if "works_count" in f else 0
+            res = [a for aid, a in sorted(self.authors.items())
+                   if any(i["country_code"].lower() == cc for i in a["last_known_institutions"])
+                   and any(short(t["id"]) in tids for t in a["topics"]) and a["works_count"] >= minw]
+            chunk, nxt = self.page(res, p, min(per, self.list_page), True)
+            return {"meta": {"count": len(res), "next_cursor": nxt}, "results": chunk}
+        if path == "/works" and "author.id" in f:
+            assert p.get("sort", "").startswith("publication_date")
+            hits = sorted((w for w in self.works if self.match(w, f)), key=lambda w: w["publication_date"], reverse=True)
+            if "authorships" not in p.get("select", ""):       # one person at a time: light pages
+                assert "|" not in f["author.id"] and "page" in p
+                hits = [{k: v for k, v in x.items() if k != "authorships"} for x in hits]
+            chunk, nxt = self.page(hits, p, min(per, self.works_page), True)
+            return {"meta": {"count": len(hits), "next_cursor": nxt}, "results": chunk}
+        if path == "/institutions":
+            return {"results": [self.inst[i] for i in f["openalex"].split("|") if i in self.inst]}
+        if "pub.orcid.org" in url:
+            oid = url.rstrip("/").split("/")[-2]
+            role = self.roles.get(oid, "")
+            return {"person": {"researcher-urls": {"researcher-url": []}, "keywords": {"keyword": []}},
+                    "activities-summary": {"employments": {"affiliation-group": [{"summaries": [{"employment-summary": {
+                        "role-title": role, "department-name": "", "organization": {"name": "Org"},
+                        "start-date": {"year": {"value": "2020"}}, "end-date": None}}]}]}}}
+        if "wikidata" in url:
+            return {"results": {"bindings": []}}
+        raise AssertionError(f"unexpected request {path} {p}")
+
+
+class WorldHttp(Http):
+    def __init__(self, world, *a, cost=0.0001, **kw):
+        super().__init__(*a, **kw)
+        self.world, self.cost = world, cost
+
+    def get_json(self, url, params=None, headers=None, max_age_days=None, retries=4):
+        self.stats["requests"] += 1
+        if "api.openalex.org" in url:
+            self.stats["openalex_cost_usd"] += self.cost
+        return self.world.answer(url, params)
+
+
+F = [f"T1{n:04d}" for n in range(1, 13)]            # 12 field topics: batches of 10 and 2
+w = World()
+w.add_inst("I1", "Technical University of Munich", "DE")
+w.add_inst("I2", "University of Münster", "DE")
+w.add_inst("I3", "Sorbonne University", "FR")
+w.add_inst("I4", "Munich University of Applied Sciences", "DE")
+w.add_inst("I5", "University of Vienna", "AT")
+w.add_inst("I6", "Leibniz Institute", "DE", "facility")
+w.add_inst("I9", "Stanford University", "US")
+w.add_inst("I7", "University of Bologna", "IT")
+# authors
+w.add_author("A1", "Paula Professor", ["I1"], 30, 120, [(F[0], 40), (F[1], 20)], aff=[("I1", [2024, 2025, 2026])],
+             orcid="0000-0000-0000-0001")
+w.add_author("A2", "Peter Phd", ["I1"], 3, 10, [(F[0], 6)], aff=[("I1", [2024, 2025, 2026])], orcid="0000-0000-0000-0002")
+w.add_author("A3", "Eva Early", ["I1"], 2, 9, [(F[0], 7)], aff=[("I1", [2025, 2026])],
+             counts=[{"year": 2025, "works_count": 4}, {"year": 2026, "works_count": 5}])
+w.add_author("A4", "Max Mover", ["I9"], 20, 60, [(F[2], 5)], aff=[("I1", [2025]), ("I9", [2026])])
+w.add_author("A5", "Hanna Humanist", ["I2"], 8, 20, [(F[2], 10)], aff=[("I2", [2024, 2025, 2026])])
+w.add_author("A6", "Fritz Foreign", ["I3"], 25, 80, [(F[0], 10)], aff=[("I3", [2024, 2025, 2026])])
+w.add_author("A7", "Ursula Applied", ["I4"], 25, 80, [(F[0], 30)], aff=[("I4", [2024, 2025, 2026])])
+w.add_author("A8", "Lars Lowshare", ["I6"], 40, 300, [("T99999", 300), (F[0], 5)], aff=[("I6", [2024, 2025, 2026])])
+w.add_author("A9", "Otto Other", ["I5", "I6"], 22, 70, [(F[1], 12)], aff=[("I5", [2024, 2025, 2026]), ("I6", [2019])])
+w.add_author("A10", "Ida Italian", ["I7"], 15, 40, [(F[11], 9)], aff=[("I7", [2024, 2025, 2026])])
+# works (core journals unless said otherwise)
+w.add_work("W1", "Digital family firms", "2025-05-01", F[0], [("A1", "I1"), ("A6", "I3")], cites=50)
+w.add_work("W2", "Venture growth", "2024-02-01", F[0], [("A1", "I1")], cites=80)
+w.add_work("W3", "Family succession", "2026-03-01", F[1], [("A1", "I1"), ("A9", "I6")], cites=5)
+w.add_work("W4", "Off topic", "2026-09-01", "T99999", [("A1", "I1"), ("A8", "I6")], cites=500)
+w.add_work("W5", "Founders", "2023-05-01", F[11], [("A1", "I1")], cites=3)
+for n in range(6):
+    w.add_work(f"W2{n}", f"Student paper {n}", f"2025-0{n + 1}-01", F[0], [("A2", "I1"), ("A3", "I1")], cites=1)
+w.add_work("W30", "Mover paper", "2025-06-01", F[2], [("A4", "I1")], cites=20)
+w.add_work("W31", "Mover paper two", "2025-07-01", F[2], [("A4", "I1")], cites=2)
+w.add_work("W40", "Medieval charters", "2022-01-01", F[2], [("A5", None)], cites=4, core=False)
+w.add_work("W41", "Monastic estates", "2023-01-01", F[2], [("A5", None)], cites=2, core=False)
+w.add_work("W42", "Town books", "2024-01-01", F[2], [("A5", None)], cites=1, core=False)
+for n in range(3):
+    w.add_work(f"W5{n}", f"Applied paper {n}", f"2024-0{n + 1}-01", F[0], [("A7", "I4")], cites=10)
+w.add_work("W60", "Low share field paper", "2021-01-01", F[0], [("A8", "I6")], cites=3)
+w.add_work("W61", "Low share field paper two", "2022-01-01", F[0], [("A8", "I6")], cites=3)
+w.add_work("W70", "Vienna paper", "2025-01-01", F[1], [("A9", "I5")], cites=9)
+for n in range(4):
+    w.add_work(f"W8{n}", f"Bologna paper {n}", f"2024-0{n + 1}-01", F[11], [("A10", "I7")], cites=2, core=(n == 0))
+w.roles = {"0000-0000-0000-0001": "Professor of Entrepreneurship", "0000-0000-0000-0002": "PhD candidate"}
+
+
+def world_finder(extra: str = "", countries=("DE", "AT"), cap=0, key="test-key", cost=0.0001, weights=None, world=None):
+    world = world or w
+    d = Path(tempfile.mkdtemp(dir=tmp))
+    (d / "professors_config.yaml").write_text(
+        "cache_dir: cache\n" f"topics: [{', '.join(F)}]\n" + extra, encoding="utf-8")
+    c = config_mod.load(d / "professors_config.yaml")
+    c["cache_dir"], c["output_dir"] = d / "cache", d / "out"
+    c["openalex_api_key"] = key
+    c["country_groups"] = [{"name": "Europe", "countries": list(countries), "max_per_country": cap}]
+    c["track_new"] = False
+    if weights:
+        c["topic_weight"] = weights
+    lines = []
+    fi = use(Finder(c, log=lambda m: (lines.append(m), print(m))), WorldHttp(world, c["cache_dir"], "test", cost=cost))
+    return fi, c, lines
+
+
+def by_name(people):
+    return {p.name: p for p in people}
+
+
+# ---------------------------------------------------------------- 2a. wide collection with a key
+w.calls.clear()
+fi, c, log = world_finder("core_journals_only: false\n")
+people = fi.run()
+got = by_name(people)
+print({n: (p.country_code, p.supervisor_score, p.found_by, p.field_works) for n, p in got.items()})
+# cursor paging: the DE list of the first batch is spread over several pages of 2 groups
+pages = [p for path, p in w.calls if path == "/works" and p.get("group_by") == "authorships.author.id"
+         and "country_code:de" in p["filter"] and p["filter"].startswith("primary_topic.id:" + F[0])]
+assert pages[0]["cursor"] == "*" and len(pages) >= 4 and pages[1]["cursor"].startswith("o"), pages
+assert fi.country_stats["DE"]["complete"] is True
+assert "Peter Phd" not in got, "ORCID states PhD candidate: removed"
+assert got["Eva Early"].rank == "Early career (est.)" and "estimated rank Early career (est.)" in got["Eva Early"].why_listed
+assert got["Eva Early"].supervisor_score < got["Paula Professor"].supervisor_score
+assert got["Paula Professor"].rank == "Professor" and got["Paula Professor"].rank_source == "ORCID role title"
+assert got["Paula Professor"].field_works == 4, got["Paula Professor"].field_works       # W1, W2, W3, W5 (W4 off field)
+assert got["Paula Professor"].key_paper["title"] == "Venture growth" and got["Paula Professor"].latest_paper["title"] == "Family succession"
+mover = got["Max Mover"]
+assert mover.country_code == "DE" and mover.institution == "Technical University of Munich"
+assert mover.institution_source.startswith("Institution from recent papers") and "Stanford" in mover.why_listed
+hanna = got["Hanna Humanist"]
+assert hanna.found_by == "author profiles" and hanna.field_works == 3 and not hanna.field_works_estimated
+assert "Fritz Foreign" not in got, "a French co-author is not listed under DE"
+assert "university of applied sciences" in got["Ursula Applied"].why_listed
+assert "field share below your target" in got["Lars Lowshare"].why_listed and got["Lars Lowshare"].field_share < 0.15
+assert got["Otto Other"].country_code == "AT", "main last known institution is in AT, scanned after DE"
+assert "Ida Italian" not in got
+assert fi.country_stats["DE"]["passed"] == 7 and fi.country_stats["DE"]["shown"] == 6     # Peter removed by ORCID
+de = [p for p in people if p.country_code == "DE"]
+assert [p.supervisor_score for p in de] == sorted((p.supervisor_score for p in de), reverse=True)
+est = fi.cost_estimate
+assert est["usd"]["total"] > 0 and est["requests"]["lists"] > 0
+assert any("Estimated OpenAlex cost" in m for m in log)
+dump = json.loads(json.dumps(to_dicts(people), ensure_ascii=False))
+assert [d["country_code"] for d in dump] == sorted(d["country_code"] for d in dump)       # Austria before Germany
+de_scores = [d["supervisor_score"] for d in dump if d["country_code"] == "DE"]
+assert de_scores == sorted(de_scores, reverse=True) and "why_listed" in dump[0] and "found_by" in dump[0]
+print("2a OK: paging, placement, ORCID-only exclusion, profiles, scores")
+
+# ---------------------------------------------------------------- 2b. cap after scoring
+fi, c, _ = world_finder("core_journals_only: false\n", countries=("DE",), cap=2)
+people = fi.run()
+names = [p.name for p in people]
+assert len(people) == 2 and names[0] == "Paula Professor", names
+assert "Eva Early" not in names, "most field papers (6) but a low score: the cap keeps the best scores"
+# AT is not scanned in this run, so Otto Other is listed at his German last known institution (8 pass)
+assert fi.country_stats["DE"]["passed"] == 8 and fi.country_stats["DE"]["shown"] == 2
+print("2b OK: cap after scoring")
+
+# ---------------------------------------------------------------- 2c. soft floors vs hard floors
+fi, c, _ = world_finder("core_journals_only: false\nfloor_h_index: 5\nfloor_field_share: 0.1\n", countries=("DE",))
+names = [p.name for p in fi.run()]
+assert "Eva Early" not in names and "Lars Lowshare" not in names and "Paula Professor" in names
+fi, c, _ = world_finder("core_journals_only: false\nmin_h_index: 0\nmin_field_share: 0\nmin_field_works: 0\n"
+                        "exclude_ranks: []\n", countries=("DE",))
+got = by_name(fi.run())
+assert "below your target" not in got["Lars Lowshare"].why_listed and "Peter Phd" in got
+print("2c OK: floors remove, targets only lower the score")
+
+# ---------------------------------------------------------------- 2d. auto journals per country
+w.calls.clear()
+fi, c, log = world_finder("core_journals_only: auto\nauto_core_min_share: 0.5\n", countries=("DE", "IT"))
+people = fi.run()
+assert fi.journals == {"DE": True, "IT": False}, fi.journals       # IT: 1 of 4 field works in core journals
+lists = [p["filter"] for path, p in w.calls if path == "/works" and p.get("group_by") == "authorships.author.id"]
+assert all("is_core" in x for x in lists if "country_code:de" in x)
+assert all("is_core" not in x for x in lists if "country_code:it" in x)
+assert by_name(people)["Ida Italian"].field_works == 4
+assert any("Journals (auto" in m for m in log)
+print("2d OK: auto journals")
+
+# ---------------------------------------------------------------- 2e. topic weights: score weighted, floors plain
+weights = {t: 1.0 for t in F}
+weights[F[0]] = 0.5
+fi, c, _ = world_finder("core_journals_only: false\n", countries=("DE",), weights=weights)
+assert fi.batches[0][1] == 1.0 and abs(fi.batches[-1][1] - 0.75) < 1e-9, fi.batches   # F[0] sorted into the last batch
+got = by_name(fi.run())
+pp = got["Paula Professor"]
+assert pp.field_works == 4 and abs(pp.field_works_weighted - 3.0) < 1e-9, (pp.field_works, pp.field_works_weighted)
+assert "(3.0 weighted)" in pp.why_listed
+fi2, _c, _ = world_finder("core_journals_only: false\n", countries=("DE",))
+plain = by_name(fi2.run())["Paula Professor"]
+assert plain.supervisor_score >= pp.supervisor_score and plain.field_works_weighted == 4
+print("2e OK: topic weights")
+
+# ---------------------------------------------------------------- 2f. no key: first page, institution lists
+cache = Path(tempfile.mkdtemp(dir=tmp))
+conn = institution_db.connect(cache / "institution_db" / "institutions.sqlite")
+tkey = institution_db.topic_key(F, {"from_year": 2019, "to_year": 2026, "core_journals_only": False})
+conn.execute("INSERT INTO orgs VALUES (?,?,?,?,?,?,?,?,?,?)", ("https://ror.org/x1", "Technical University of Munich",
+             "", "TUM", "education", "DE", "Munich", "tum.de", "", ""))
+conn.execute("INSERT INTO oa_inst VALUES (?,?,?,?,?,?)", ("I1", "https://ror.org/x1", "DE", "TUM", "education", "now"))
+conn.execute("INSERT INTO field_runs VALUES (?,?,?,?,?,?,?,?)", (tkey, "DE", ",".join(F), 1, 1, 1, 1, "now"))
+conn.execute("INSERT INTO field_works VALUES (?,?,?,?,?)", (tkey, "DE", "I1", "https://ror.org/x1", 12))
+conn.commit()
+conn.close()
+saved = oa_mod.GROUP_PAGE
+oa_mod.GROUP_PAGE = 2                       # a full first page means "more exist"
+try:
+    w.calls.clear()
+    fi, c, log = world_finder("core_journals_only: false\ndiscovery: {author_profiles: false}\n", countries=("DE",), key="")
+    fi.cfg["cache_dir"] = cache
+    people = fi.run()
+finally:
+    oa_mod.GROUP_PAGE = saved
+assert not any("cursor" in p for _path, p in w.calls), "no key: no cursor paging"
+assert fi.country_stats["DE"]["complete"] is False and fi.country_stats["DE"]["institution_lists"] == 1
+inst_calls = [p for path, p in w.calls if path == "/works" and "authorships.institutions.id:I1" in p.get("filter", "")]
+assert inst_calls, "institution list queried for TUM"
+assert any("institution list" in p.found_by for p in people)
+assert any("No OpenAlex key" in m for m in log)
+print("2f OK: no key, institution lists")
+
+# ---------------------------------------------------------------- 2g. run budget stops cleanly
+fi, c, log = world_finder("core_journals_only: false\nmax_run_cost_usd: 0.0015\n", countries=("DE", "AT"))
+people = fi.run()
+assert fi.budget_hit and fi.notes and any("max_run_cost_usd" in m for m in log)
+print("2g OK: run budget")
+
+# ---------------------------------------------------------------- 2h. settings files load
+ex = config_mod.load(ROOT / "professors_config.example.yaml")
+assert ex["floor_field_works"] == 1 and ex["core_journals_only"] in (True, False, "auto")
+assert ex["discovery"]["institution_lists"] in ("auto", "always", "never")
+assert ex["country_groups"][0]["max_per_country"] == 300
+own = ROOT / "professors_config.yaml"
+if own.exists():                            # the owner's file keeps working unchanged
+    oc = config_mod.load(own)
+    plan = Finder(oc, log=lambda m: None).country_plan(["DE", "AT"])
+    assert [cc for _g, cc, _cap in plan] == ["DE", "AT"]
+assert config_mod.journals_mode("auto") == "auto" and config_mod.journals_mode("no") is False
+print("2h OK: settings")
+
+# ---------------------------------------------------------------- 2i. big collaborations: papers one person at a time
+big = World()
+big.add_inst("I1", "University of Physics", "DE")
+big.add_author("A901", "Bea Big", ["I1"], 40, 300, [(F[0], 50)], aff=[("I1", [2024, 2025, 2026])])
+big.add_author("A902", "Bo Big", ["I1"], 35, 250, [(F[0], 40)], aff=[("I1", [2024, 2025, 2026])])
+for n in range(30):
+    big.add_author(f"A95{n:02d}", f"Co Author {n}", ["I1"], 1, 1, [("T99999", 1)])
+for n in range(4):
+    big.add_work(f"WB{n}", f"Detector paper {n}", f"2025-0{n + 1}-01", F[0],
+                 [("A901", "I1"), ("A902", "I1")] + [(f"A95{k:02d}", "I1") for k in range(30)], cites=100 - n)
+big.calls.clear()
+fi, c, log = world_finder("core_journals_only: false\ndiscovery: {author_profiles: false}\n", countries=("DE",), world=big)
+got = by_name(fi.run())
+assert got["Bea Big"].field_works == 4 and got["Bea Big"].key_paper["title"] == "Detector paper 0"
+single = [p for path, p in big.calls if path == "/works" and "author.id" in p.get("filter", "")
+          and "authorships" not in p.get("select", "")]
+assert single and any("one person at a time" in m for m in log)
+print("2i OK: papers one person at a time for big collaborations")
+
+# ---------------------------------------------------------------- 2j. estimate only, and following given IDs
+fi, c, log = world_finder("core_journals_only: auto\n", countries=("DE", "IT"))
+est = fi.estimate()
+assert est["countries"] == 2 and est["usd"]["total"] > 0 and est["journals"]["DE"] in ("core", "all")
+fi, c, log = world_finder("core_journals_only: false\n", countries=("DE", "AT"))
+fi.cfg["watch_ids"] = ["A1", "A2", "A6", "A9"]
+fi.cfg["watch_file"] = c["output_dir"].parent / "watch.json"
+fi.watch = set(fi.cfg["watch_ids"])
+fi.run()
+seen = json.loads(Path(fi.cfg["watch_file"]).read_text(encoding="utf-8"))
+assert any("listed #1" in m for m in seen["A1"]), seen["A1"]
+assert any("removed, ORCID rank PhD candidate" in m for m in seen["A2"]), seen["A2"]
+assert any("not placed in DE" in m and "(FR)" in m for m in seen["A6"]), seen["A6"]
+assert any(m.startswith("AT: listed") for m in seen["A9"]) and any("not placed in DE" in m for m in seen["A9"]), seen["A9"]
+print("2j OK: estimate only, watch file")
+
+# ---------------------------------------------------------------- 2k. cheaper look-ups for very large lists
+w.calls.clear()
+fi, c, log = world_finder("core_journals_only: false\ndiscovery: {lookup_min_field_works: 2}\n", countries=("DE",))
+got = by_name(fi.run())
+looked = [i for path, p in w.calls if path == "/authors" and "openalex:" in p.get("filter", "")
+          for i in p["filter"].split("openalex:")[1].split("|")]
+assert "A4" in looked and "A6" not in looked, looked     # Max Mover has 2 field papers; Fritz Foreign only 1
+assert "Paula Professor" in got and "Hanna Humanist" in got and "Max Mover" in got   # profiles need no look-up
+print("2k OK: lookup_min_field_works")
+
+# ---------------------------------------------------------------- 2l. profile-only people in core journals
+fi, c, log = world_finder("core_journals_only: true\nenrich_per_country: 0\n", countries=("DE",))
+got = by_name(fi.run())
+hanna = got["Hanna Humanist"]                       # her papers are not in core journals and carry no affiliation
+assert hanna.field_works_estimated and hanna.field_works >= 1 and "estimated from the OpenAlex profile" in hanna.why_listed
+assert fi.core_share["DE"] == 1.0 and hanna.field_works_weighted == hanna.field_works   # every DE field work is core here
+fi, c, log = world_finder("core_journals_only: true\n", countries=("DE",))
+assert "Hanna Humanist" not in by_name(fi.run()), "once her papers are read: no core-journal field papers"
+print("2l OK: profile estimates")
+
 print("OK")
 shutil.rmtree(tmp, ignore_errors=True)

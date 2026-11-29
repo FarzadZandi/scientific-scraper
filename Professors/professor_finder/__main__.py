@@ -47,21 +47,33 @@ def cmd_run(cfg, args, log):
             log("Set at least one explicit country in professors_config.yaml for a quick run.")
             return 1
         cfg = {**cfg, "country_groups": [
-            {**group, "max_per_country": min(5, int(group.get("max_per_country", 50)))}
+            {**group, "max_per_country": min(5, int(group.get("max_per_country", 300) or 5))}
             for group in groups
         ]}
+    if getattr(args, "no_cap", False):
+        cfg = {**cfg, "country_groups": [{**group, "max_per_country": 0} for group in cfg["country_groups"]]}
+        log("No cap: every person who passes the floors is listed, best Supervisor score first.")
     finder = Finder(cfg, log=log)
     if finder.oa.api_key:
-        log("OpenAlex key found: full daily budget ($1).")
+        log("OpenAlex key found: full daily budget ($1); every page of the author lists is read.")
     else:
-        log("No OpenAlex key: small shared budget ($0.10/day). Fine for a test run of a few countries.")
+        log("No OpenAlex key: small shared budget ($0.10/day) and only the first page of each author list "
+            "(the 200 most active authors per topic batch). Fine for a test run of a few countries.")
     if args.offline:
         finder.http.offline = True
+    if getattr(args, "estimate_only", False):
+        est = finder.estimate(only_countries=only)
+        log(f"Estimate only: {est.get('countries', 0)} countries, up to about ${(est.get('usd') or {}).get('total', 0):.2f}"
+            f" of OpenAlex budget before cached answers. Nothing else was read.")
+        return 0
     people = finder.run(only_countries=only)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
+    tag = "".join(c for c in (getattr(args, "tag", "") or "") if c.isalnum() or c in "-_")
+    name = f"Professors_{stamp}" + (f"_{tag}" if tag else "")
     out_dir = Path(cfg["output_dir"])
-    xlsx = excel.write(people, cfg, out_dir / f"Professors_{stamp}.xlsx", finder.http.stats, finder.notes)
-    (out_dir / f"Professors_{stamp}.json").write_text(
+    xlsx = excel.write(people, cfg, out_dir / f"{name}.xlsx", finder.http.stats, finder.notes,
+                       country_stats=finder.country_stats, estimate=finder.cost_estimate)
+    (out_dir / f"{name}.json").write_text(
         json.dumps(to_dicts(people), ensure_ascii=False, indent=1), encoding="utf-8")
     s = finder.http.stats
     log(f"Done: {len(people)} professors -> {xlsx}")
@@ -141,6 +153,9 @@ def main(argv=None):
     ap.add_argument("--countries", help="comma-separated ISO codes, e.g. DE,AT,CH (default: all in config)")
     ap.add_argument("--quick", action="store_true", help="test up to three configured countries with a small limit")
     ap.add_argument("--offline", action="store_true", help="use cached responses only")
+    ap.add_argument("--no-cap", action="store_true", help="list everyone who passes the floors (no max_per_country)")
+    ap.add_argument("--tag", help="added to the output file names, e.g. Professors_<date>_<tag>.xlsx")
+    ap.add_argument("--estimate-only", action="store_true", help="log the run's estimated OpenAlex cost and stop")
     ap.add_argument("--email", help="for get-key")
     ap.add_argument("--query", help="search OpenAlex topics in any discipline")
     ap.add_argument("--prompt", action="store_true", help="prompt for an OpenAlex topic search")

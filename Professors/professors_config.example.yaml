@@ -6,11 +6,19 @@ search_api:
   api_key: ""
   max_queries_per_run: 200
 
-# Use find_topics.bat to look up OpenAlex IDs such as T12345.
+# Use find_topics.bat or expand_field.bat to look up OpenAlex IDs such as T12345.
 topics: []
+# Optional, written by expand_field.bat: a weight per topic (0 to 1) and its tier (core, adjacent,
+# subfield). Field papers count with their topic's weight in the Supervisor score; the floors and
+# targets below use plain counts. Without topic_weights every topic counts 1.
+# topic_weights:
+#   T10058: {weight: 1.0, tier: core}
 fit_terms: {}
-# Set to false for fields where conference proceedings or less represented journals matter.
+# true: CWTS core journals only (removes most predatory and local outlets). false: all journals
+# (history and similar fields need this). auto: decided per country, all journals when core journals
+# hold less than auto_core_min_share of the field's works there. The "By country" sheet shows the choice.
 core_journals_only: true
+auto_core_min_share: 0.15
 from_year: 2019
 # auto uses the current year.
 to_year: auto
@@ -21,18 +29,64 @@ country_groups:
                 "HR", "EE", "LV", "LT", "RO", "BG", "GR", "CY", "MT", "LI", "RS",
                 "BA", "ME", "MK", "AL", "UA", "MD", "TR", "AD", "AM", "AZ", "GE",
                 "XK", "MC", "SM"]
-    max_per_country: 40
+    # Rows per country, after sorting by Supervisor score. 0 = no limit.
+    max_per_country: 300
 
+# Who is listed. Hard floors: a person below one of these is never listed.
+floor_field_works: 1
+floor_field_share: 0
+floor_h_index: 0
+# Targets: a person below one of these is still listed, but loses points of the Supervisor score
+# (target_penalty below) for each target missed.
 min_field_works: 3
 min_field_share: 0.15
 min_h_index: 6
+# A rank removes a person only when ORCID states it. An estimated rank in this list, such as
+# "Early career (est.)", lowers the Supervisor score instead (estimated_excluded_penalty).
 exclude_ranks: ["PhD candidate", "Early career (est.)", "Emeritus / retired"]
+
+# Supervisor score (0-100), the order of each country's list. Points per part (rescaled to 100; fit
+# is left out when no fit_terms are set), the values that earn full marks, and the penalties.
+supervisor_score:
+  weights: {field_works: 30, field_share: 15, fit: 10, rank: 20, h_index: 15, recent: 10}
+  field_works_full: 20          # weighted field papers in the window
+  field_share_full: 0.6         # share of the person's main OpenAlex topics that are field topics
+  h_index_full: 30
+  recent_full: 6                # papers in the last three years
+  target_penalty: 5
+  estimated_excluded_penalty: 15
+
+# Where candidates come from (column "Found by").
+discovery:
+  # With an OpenAlex key every page of each author list is read. 0 = no limit.
+  max_pages_per_batch: 0
+  # Also take authors whose OpenAlex profile lists a field topic and whose last known institution is
+  # in the country. This finds people whose papers carry no affiliation.
+  author_profiles: true
+  author_profiles_min_works: 3
+  # Authors at each country's most active institutions (needs build_institution_db.bat with the same
+  # topics). auto = only when the country list could not be read in full (no key, or the page limit
+  # above); always; never.
+  institution_lists: auto
+  institutions_per_country: 20
+  # Authors in the country lists with fewer field papers than this are looked up only when their author
+  # profile was found. 2 roughly halves the cost of very large lists (broad fields, all journals).
+  lookup_min_field_works: 1
+
+# Papers (key paper, latest field paper, exact field-paper count, fit) and ORCID are read for this
+# many of each country's best-scored candidates. auto = the cap plus 20% plus 10 (300 without a cap).
+enrich_per_country: auto
 enrich:
   orcid: true
   wikidata: true
   key_papers: true
-  # Look up the newest work in the selected topics separately. Turn off for fewer API requests.
+  # Show the newest field paper. It comes from the same paper query, so it costs nothing extra.
   latest_paper: true
+# Stop this run cleanly once it has spent this much on OpenAlex (US dollars). 0 = only the daily
+# budget. A stopped run continues from the cache when you start it again.
+max_run_cost_usd: 0
+# Mark people seen for the first time in "New since last run".
+track_new: true
 known_contacts_file: known_contacts.csv
 output_dir: output
 cache_dir: auto

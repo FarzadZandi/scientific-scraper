@@ -32,16 +32,36 @@ clickable LinkedIn, ORCID, Google Scholar and website links.
 
 Output: `Professors\output\Professors_<date>.xlsx`. The sheet "Read me" explains every column.
 
-How it works: OpenAlex lists who published most in the configured topics, publication years and sources
-at institutions in each country. Each person is checked (current institution, field share, h-index),
-then ORCID gives the role title and any LinkedIn link the person declared, and Wikidata adds more
-links. Rank comes from ORCID when available, otherwise it is estimated and marked "(est.)".
+How it works: the tool collects wide, then scores and ranks.
+- **Collect.** For each country OpenAlex lists every author of recent papers in your topics with an
+  author there (with a free key every page is read; without one only the 200 most active authors per
+  batch of topics). It also takes authors whose OpenAlex profile lists one of your topics and whose last
+  known institution is in the country, and, when the institution database exists and a list could not be
+  read in full, the authors at the country's most active institutions. "Found by" says which list.
+- **Place.** Each person is listed at their current institution in the country. If OpenAlex only knows a
+  last institution abroad but their 2025-26 papers name an institution in the country, they are listed
+  there with the note "Institution from recent papers".
+- **Score.** The Supervisor score (0-100) adds up field papers (topic weights from `expand_field.bat`
+  count), the share of the person's main topics in the field, fit to your keywords, rank evidence (ORCID
+  role title, else an estimate; universities of applied sciences count less), h-index and recent papers.
+  "Why listed" shows the numbers. Each country's list is sorted by this score.
+- **Floors and targets.** Only the floors remove people (`floor_field_works: 1`, `floor_field_share: 0`,
+  `floor_h_index: 0`). `min_field_works`, `min_field_share` and `min_h_index` are targets: missing one
+  lowers the score. A rank removes a person only when ORCID states it (`exclude_ranks`).
+- **Details and cap.** For each country's best-scored people the tool reads their papers (key paper,
+  latest field paper, exact count) and ORCID; Wikidata adds links. `max_per_country` (default 300, 0 =
+  no limit) then keeps the best scores; the sheet "By country" shows how many passed and how many are
+  shown, and which journals were used.
+- **Journals.** `core_journals_only: true` keeps CWTS core journals, `false` uses all journals (needed for
+  history and similar fields), `auto` decides per country.
+
+Before it starts, every run logs its estimated OpenAlex cost. With `max_run_cost_usd` it stops cleanly at
+that amount; it always stops cleanly when the daily budget is used up. Run it again to continue:
+everything already fetched is cached and free.
 
 LinkedIn is never scraped, because its terms forbid it. "Profile" in the LinkedIn column is a verified
 URL; "Search" opens a LinkedIn people search for the name and institution (sign in first). To find
 more profile URLs automatically, add a Brave Search or Serper API key under `search_api`.
-
-If the daily budget runs out, run again the next day: everything already fetched is cached and free.
 
 ## 2. Positions websites
 
