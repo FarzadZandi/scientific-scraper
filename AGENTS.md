@@ -57,6 +57,9 @@ the public templates. The original owner's profile, if present, stays local.
    used, and Outlook only with his explicit consent each time. Results are files he can open (Excel, .md).
 9. After each major change, test, commit, push to GitHub and rebuild the ZIP from the commit with
    `build_zip.bat`. Keep personal settings, keys, contacts, drafts and outputs out of both.
+   When the work is split across chats, workers commit locally only. The coordinating chat (HQ)
+   accepts the work, then has it pushed to https://github.com/FarzadZandi/scientific-scraper and the
+   ZIP rebuilt. The `HQ/` and `claude/` folders are local and git-ignored.
 
 ## Layout
 

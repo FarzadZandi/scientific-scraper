@@ -97,7 +97,7 @@ verified, and `ROOMS_FOR_IMPROVEMENT.md` the backlog in order of value.
 
 ## Search through institutions
 
-Open Setup.bat, choose Professors and pick countries. Under **Search through universities and research institutions**, enter one or more subject phrases separated by commas. Include translations you use in your field. You can enter an institution name to narrow the registry search. Click **Search institutions**, then **Open workbook**. This search works independently of the OpenAlex topic picker.
+Open Setup.bat, choose Professors and pick countries. Under **Search through universities and research institutions**, enter one or more subject phrases separated by commas. Include translations you use in your field. You can enter an institution name to narrow the registry search. Click **Search institutions**, then **Open workbook**. Once the institution database below exists, this search uses your OpenAlex topics to pick each country's most active institutions; without it, it reads the registry pages.
 
 The Coverage sheet shows how much of the active ROR registry matched and how much the app read. ROR covers many types of research organizations. Its name search ranks matches and can also return related organizations. Each institution with a listed website gets clickable Google searches with and without a professor title. The optional Serper key is used for this run only. With a key the app collects up to five on-domain result pages per query for human review. Check the person's current role and subject before counting them. The app does not open staff pages. The default pilot reads one registry page per country and allows 12 automatic queries per run.
 
