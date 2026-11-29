@@ -205,9 +205,50 @@ class App:
         key_row.pack(fill="x")
         entry(key_row, self.key, show="•").pack(side="left", fill="x", expand=True, padx=(0, 8))
         button(key_row, "Get a key", lambda: webbrowser.open("https://openalex.org/settings/api")).pack(side="right")
+        discovery = card(page)
+        discovery.pack(fill="x", pady=(0, 10))
+        label(discovery, "Search through universities and research institutions", 13, TEXT, True).pack(anchor="w")
+        field(discovery, "Research terms", "Include local translations, separated by commas. Uses the countries chosen above.")
+        self.discovery_terms = tk.StringVar()
+        entry(discovery, self.discovery_terms).pack(fill="x")
+        field(discovery, "Institution name (optional)", "Leave blank to search across the selected countries.")
+        self.institution_name = tk.StringVar()
+        entry(discovery, self.institution_name).pack(fill="x")
+        field(discovery, "Registry pages per country", "Each page contains up to 20 institutions.")
+        self.registry_pages = tk.StringVar(value=str((self.workspace.load_professors().get("institution_search") or {}).get("pages_per_country", 1)))
+        entry(discovery, self.registry_pages).pack(fill="x")
+        field(discovery, "Serper API key (optional)", "Leave blank for clickable Google searches. A key runs up to 12 searches by default.")
+        self.serper = tk.StringVar()
+        entry(discovery, self.serper, show="•").pack(fill="x")
+        self.action(discovery, "Search institutions", self.search_institutions).pack(anchor="w", pady=8)
         self.run_buttons("Professors", (("Save settings", self.save_prof), ("Quick run", lambda: self.start_run("quick")),
                                         ("Find professors", lambda: self.start_run("professors"))))
         return page
+
+    def search_institutions(self):
+        from professor_finder.institutions import build
+        words = terms(self.discovery_terms.get())
+        picked = list(self.picked_countries)
+        if not words or not picked:
+            messagebox.showinfo("Choose your search", "Choose countries and enter research terms in the institution search.", parent=self.root)
+            return
+        cfg = config.load(self.workspace.prof_file)
+        try:
+            pages = int(self.registry_pages.get())
+            if pages < 1:
+                raise ValueError
+        except ValueError:
+            messagebox.showinfo("Registry pages", "Enter a whole number of at least one.", parent=self.root)
+            return
+        cfg.setdefault("institution_search", {})["pages_per_country"] = pages
+        name, key = self.institution_name.get().strip(), self.serper.get().strip()
+
+        def complete(path):
+            self.workbooks["Professors"] = path
+            self.update_open()
+            self.status.set("Institution workbook ready")
+
+        self.start("Searching institutions…", lambda: build(cfg, picked, words, name, key, self.log), complete)
 
     def position_page(self, parent):
         page = self.page(parent, "Find PhD positions", "Enter keywords for your field to find relevant doctoral openings and application deadlines.")

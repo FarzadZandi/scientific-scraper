@@ -168,3 +168,19 @@ Job sites
   the workbook and at the end of the run log.
 - A site is marked automated only after a live run from the user's computer has read it.
 - Everything user-tunable lives in YAML; adding a site or a profile needs no code.
+
+## Institution discovery pilot, 29 November 2026
+
+Live Windows checks read ROR v2 records and generated workbooks for Technical University of Munich, University of Vienna and University of Geneva. The first ranked registry record had the expected website for all three. Name search also returned other organizations. ROR is paginated, with a one-page default. The optional Serper route was tested offline; the live pilot reviewed search-engine results separately.
+
+Comparison used the existing finder with its usual eligibility rules, one OpenAlex topic per field, ORCID rank enrichment and a quick-run cap of five per country. Germany used T10058 (entrepreneurship), Austria and Switzerland T10039 (stellar, planetary and galactic studies). Both runs finished without API errors. Publication and Wikidata enrichment were disabled since they follow selection. This is a comparison with the capped shortlist, not a measure of absence from OpenAlex.
+
+For each institution, reviewed the first three results returned for one generated title-and-subject query. Counted only current roles supported by institutional evidence, conservatively leaving incidental names in vacancy announcements uncounted.
+
+| Site and search | Three results reviewed | Additional people confirmed |
+|---|---|---|
+| tum.de, entrepreneurship with professor / Professur | Two recruitment pages and an older vacancy naming a chair. One extra targeted check confirmed her present role. | [Miriam Bird](https://www.mgt.tum.de/global-center-for-family-enterprise/prof-dr-miriam-bird) |
+| univie.ac.at, stellar astrophysics with professor / Professur | Three pages identified the same professor. | [João Alves](https://galaxia-proxima.univie.ac.at/about-us/) |
+| unige.ch, astrophysique with English, German, French and Italian titles | An alumni event, an emeritus editorial and an old thesis did not establish a current Geneva professor in the selected subject. | 0 |
+
+Across nine discovery results and one targeted confirmation, two additional professors were established beyond the 15 baseline names. Other exploratory searches were excluded from this tally. Rankings vary by provider and date. This small check does not estimate national coverage.

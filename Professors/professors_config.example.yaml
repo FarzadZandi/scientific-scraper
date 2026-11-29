@@ -37,3 +37,8 @@ known_contacts_file: known_contacts.csv
 output_dir: output
 cache_dir: auto
 cache_days: 30
+
+# A ROR page contains up to 20 organizations. The search quota is shared across countries.
+institution_search:
+  pages_per_country: 1
+  max_queries: 12
