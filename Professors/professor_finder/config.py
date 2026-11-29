@@ -22,7 +22,7 @@ DEFAULTS = {
     "min_field_share": 0.15,
     "min_h_index": 6,
     "exclude_ranks": ["PhD candidate", "Early career (est.)", "Emeritus / retired"],
-    "enrich": {"orcid": True, "wikidata": True, "key_papers": True},
+    "enrich": {"orcid": True, "wikidata": True, "key_papers": True, "latest_paper": True},
     "known_contacts_file": "known_contacts.csv",
     "output_dir": "output",
     "cache_dir": "auto",

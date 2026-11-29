@@ -188,7 +188,9 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str]) ->
         "'LinkedIn source'). 'Search' opens a LinkedIn people search for the name and institution; sign in to "
         "LinkedIn first. 'LinkedIn via Google' runs the same search on Google, which often finds the profile directly.",
         "Fit to my profile: keyword hits of your 'fit_terms' in the person's field-paper titles, scaled 0-100.",
-        "Key recent field paper: the most-cited field paper in the window; useful for a specific fit paragraph.",
+        "Key recent field paper: the highest-cited field paper found in the citation search.",
+        "Latest field paper: the newest dated work found in the selected topics and year range. "
+        "If the dedicated lookup is disabled or the budget runs out, the tool uses papers already found.",
         "Already known: the name or ID is in known_contacts.csv. New since last run: first time in the list.",
         "My status: a drop-down you can use to track outreach.",
         "",

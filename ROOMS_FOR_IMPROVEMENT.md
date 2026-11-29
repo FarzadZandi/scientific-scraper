@@ -67,6 +67,9 @@ source whose country field is empty, and add cities and schools when a run shows
 2.5 Profile tuning. `profiles/farzad.yaml` now uses min_score 5, low weights for generic words and
 engineering and natural-science negatives. Review the first weeks of results with the owner and adjust.
 
+2.6 jobs.ac.uk and academics.de now check a small number of doctoral or research titles whose
+keywords might only appear in the description. The checks share the existing detail-page limits.
+
 ## 3. Professors
 
 3.1 Full worldwide run: the owner requests a free OpenAlex key (`get_openalex_key.bat`, he clicks the
@@ -86,6 +89,8 @@ and the first year of publication more carefully; report the share of "(est.)" r
 3.5 Journal signals for fit: weight papers in the field's core outlets (for example Family Business
 Review, Journal of Family Business Strategy, Entrepreneurship Theory and Practice, Journal of Business
 Venturing, Strategic Management Journal, Research Policy, Journal of International Business Studies).
+
+3.6 The newest paper now has a separate date-sorted OpenAlex lookup. It is enabled by default.
 
 ## 4. Usability
 

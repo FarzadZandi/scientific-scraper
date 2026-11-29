@@ -11,7 +11,7 @@ from . import countries
 from .http import Http, BudgetExhausted
 from .linkedin import (LinkedInSearch, fold, google_linkedin_url, linkedin_search_url,
                        name_tokens, scholar_search_url)
-from .openalex import OpenAlex, short_id
+from .openalex import OpenAlex, publication_order, short_id
 from .orcid import Orcid, homepage_from_links, linkedin_from_links, orcid_id
 from .scoring import career_start_year, compile_fit, fit_score, seniority
 from .wikidata import Wikidata
@@ -258,16 +258,25 @@ class Finder:
                     self.budget_hit = True
                     break
                 if works:
-                    key = works[0]
-                    latest = sorted(works, key=lambda w: (w.get("publication_year") or 0,
-                                                          w.get("cited_by_count") or 0), reverse=True)[0]
-                    p.key_paper = _paper(key)
+                    p.key_paper = _paper(works[0])
+                latest = max(works, key=publication_order, default={})
+                if cfg["enrich"].get("latest_paper", True):
+                    try:
+                        recent = self.oa.author_latest_field_work(p.openalex_id, self.topic_ids, cfg["from_year"],
+                                                                  cfg["to_year"], cfg["core_journals_only"])
+                        latest = max((latest, recent), key=publication_order)
+                    except BudgetExhausted:
+                        self.budget_hit = True
+                if latest:
                     p.latest_paper = _paper(latest)
-                titles = [w.get("display_name") or "" for w in works] or p.top_topics
+                fit_works = works if works else ([latest] if latest else [])
+                titles = [w.get("display_name") or "" for w in fit_works] or p.top_topics
                 p.fit, themes = fit_score(titles, self.fit_compiled)
                 p.fit_themes = "; ".join(themes[:4])
                 if k % 100 == 0:
                     self.log(f"  papers {k}/{len(people)}")
+                if self.budget_hit:
+                    break
         for p in people.values():
             if not p.fit_themes and not p.fit:
                 p.fit, themes = fit_score(p.top_topics, self.fit_compiled)

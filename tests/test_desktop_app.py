@@ -37,6 +37,9 @@ with TemporaryDirectory() as temp:
     workspace.save_professors({"T10462": "Reinforcement Learning in Robotics"}, ["NO"], ["robot*", "robotic arms"],
                               "sample-local-key", False)
     assert read_yaml(workspace.prof_file)["fit_terms"]["Important"]["weight"] == 9
+    workspace.save_professors({"T10462": "Reinforcement Learning in Robotics", "T10653": "Robot Learning"},
+                              ["NO"], ["robot*", "robotic arms"], "sample-local-key", False)
+    assert list(read_yaml(workspace.prof_file)["topics"]) == ["Engineering", "Selected topics"]
 
     workspace.save_positions("Robotics", ["robot*", "robotic arms"], "europe")
     settings, file, profile = workspace.load_positions()

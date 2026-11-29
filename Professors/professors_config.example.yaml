@@ -31,6 +31,8 @@ enrich:
   orcid: true
   wikidata: true
   key_papers: true
+  # Look up the newest work in the selected topics separately. Turn off for fewer API requests.
+  latest_paper: true
 known_contacts_file: known_contacts.csv
 output_dir: output
 cache_dir: auto

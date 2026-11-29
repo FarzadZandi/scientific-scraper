@@ -118,9 +118,12 @@ class Workspace:
     def save_professors(self, selected, selected_countries, keywords, key, core_only, *, change_countries=False):
         data = self.load_professors()
         original = data.copy()
-        old_ids, names, _ = config.flatten_topics(data.get("topics"))
+        old_ids, names, old_groups = config.flatten_topics(data.get("topics"))
         if old_ids != list(selected) or any(selected[tid] != names[tid] for tid in old_ids if tid in selected):
-            data["topics"] = {"Selected topics": dict(selected)}
+            groups = {}
+            for topic_id, name in selected.items():
+                groups.setdefault(old_groups.get(topic_id, "Selected topics"), {})[topic_id] = name
+            data["topics"] = groups
         if change_countries:
             data["country_groups"] = [{"name": "Selected countries", "countries": selected_countries,
                                        "max_per_country": 40}]

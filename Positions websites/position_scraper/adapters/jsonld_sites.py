@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 from ..http import Blocked
 from ..jsonld import job_postings, normalize
 from ..geo import infer_country, normalize_country
+from ..profile import classify
 from .base import Adapter
 
 # jobs.ac.uk gives addressCountry "United Kingdom" for every ad and puts "Europe" in addressRegion for
@@ -86,6 +87,22 @@ class JsonLdListing(Adapter):
         need_type = bool(self.params.get("prefilter_needs_type", False))
         candidates = [(u, t) for u, t in found.items()
                       if not prefilter or self.looks_relevant(f"{t} {urlsplit(u).path}", need_type=need_type)]
+        spare = min(int(self.params.get("generic_detail_limit", 0)), self.max_details - len(candidates))
+        if prefilter and spare > 0:
+            primary = {u for u, _ in candidates}
+            generic_types = set(self.params.get("generic_detail_types") or ("PhD", "Predoc"))
+            fallback = []
+            for url, title in found.items():
+                if url in primary:
+                    continue
+                slug = urlsplit(url).path.rsplit("/", 1)[-1].replace("-", " ")
+                if classify(self.pos(title=title or slug, url=url)) in generic_types:
+                    fallback.append((url, title))
+                    if len(fallback) == spare:
+                        break
+            if fallback:
+                self.log(f"  {self.sname}: checking {len(fallback)} more doctoral or research ads for keywords in the description")
+                candidates.extend(fallback)
         if len(candidates) > self.max_details:
             self.log(f"  {self.sname}: {len(candidates)} candidate ads, reading the first {self.max_details}")
         for u, anchor in candidates[: self.max_details]:

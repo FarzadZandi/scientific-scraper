@@ -44,6 +44,18 @@ class FakeHttp(Http):
             return {"results": [{"id": "https://openalex.org/I84340266", "display_name": "WHU", "type": "education",
                                   "homepage_url": "https://www.whu.edu/", "geo": {"city": "Vallendar"}}]}
         if "/works?" in full and "author.id:" in full:
+            if params["sort"].startswith("publication_date"):
+                chunk = full.split("primary_topic.id:")[1].split(",")[0].split("|")
+                assert len(chunk) <= 10 and params["per-page"] == 1
+                assert "primary_location.source.is_core:true" in full and "publication_date" in params["select"]
+                is_first_chunk = "T11843" in chunk
+                return {"results": [{
+                    "id": "https://openalex.org/W9" if is_first_chunk else "https://openalex.org/W10",
+                    "display_name": "New field paper" if is_first_chunk else "Newest field paper",
+                    "publication_year": 2026,
+                    "publication_date": "2026-06-08" if is_first_chunk else "2026-10-06",
+                    "cited_by_count": 30 if is_first_chunk else 0,
+                }]}
             assert "primary_topic.id" not in full
             aid = re.search(r"author.id:(A\d+)", full).group(1)
             return {"results": [
@@ -81,6 +93,8 @@ assert len(people) <= 3
 k = [p for p in people if p.name.startswith("Nadine")][0]
 assert k.rank == "Professor" and k.linkedin_source.startswith("ORCID") and k.linkedin_url.endswith("kammerlander")
 assert k.city == "Vallendar" and k.first_year == 2010
+assert k.key_paper["title"] == "Digital transformation in family firms and SMEs"
+assert k.latest_paper["title"] == "Newest field paper"
 x = excel.write(people, cfg, tmp / "out" / "test.xlsx", f.http.stats, f.notes)
 from openpyxl import load_workbook
 wb = load_workbook(x)

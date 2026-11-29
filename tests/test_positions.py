@@ -142,7 +142,18 @@ class FakeHttp(Http):
                          '<h3 class="job-ad__item__title">Doctoral Position in Technology Transfer</h3>'
                          '<div class="job-ad__item__company">ETH Zurich</div></a></li>'), url
         if "jobs.ac.uk/sitemap.xml" in url:
-            return 200, "<urlset><url><loc>https://www.jobs.ac.uk/job/DTS675/phd-studentship-understanding-digital-adoption-through-entrepreneurial-ecosystems</loc></url><url><loc>https://www.jobs.ac.uk/job/DTS722/lecturer-in-pharmacy-practice</loc></url><url><loc>https://www.jobs.ac.uk/job/DTK395/phd-in-business-administration-and-management</loc></url><url><loc>https://www.jobs.ac.uk/job/DTS723/phd-in-entrepreneurship</loc></url></urlset>", url
+            slugs = ["DTS675/phd-studentship-understanding-digital-adoption-through-entrepreneurial-ecosystems",
+                     "DTS722/lecturer-in-pharmacy-practice", "DTS724/doctoral-studentship",
+                     "DTS725/phd-scholarship", "DTK395/phd-in-business-administration-and-management",
+                     "DTS723/phd-in-entrepreneurship"]
+            links = "".join(f"<url><loc>https://www.jobs.ac.uk/job/{slug}</loc></url>" for slug in slugs)
+            return 200, f"<urlset>{links}</urlset>", url
+        if "jobs.ac.uk/job/DTS722" in url:
+            raise AssertionError("A lecturer title should not use the generic PhD allowance")
+        if "jobs.ac.uk/job/DTS724" in url:
+            return 200, '<script type="application/ld+json">{"@type":"JobPosting","title":"Doctoral Studentship","description":"The project studies entrepreneurship and family businesses.","jobLocation":{"address":{"addressCountry":"GB"}}}</script>', url
+        if "jobs.ac.uk/job/DTS725" in url:
+            return 200, '<script type="application/ld+json">{"@type":"JobPosting","title":"PhD Scholarship","description":"The project studies experimental chemistry.","jobLocation":{"address":{"addressCountry":"GB"}}}</script>', url
         if "jobs.ac.uk/job/DTS723" in url:
             return 200, '<script type="application/ld+json">{"@type":"JobPosting","title":"PhD in Entrepreneurship","description":"Includes a visit to Berlin.","jobLocation":{"address":{"addressCountry":"US","addressRegion":"California"}}}</script>', url
         if "jobs.ac.uk/job/DTK395" in url:
@@ -174,6 +185,9 @@ by_id["academicpositions"]["adapter"] = "jsonld_listing"
 positions, status, stats = runner.run(sources, prof, settings, tmp, log=lambda m: None)
 worldwide, _, _ = runner.run(sources, prof, {**settings, "country_scope": "all"}, tmp,
                              only=["jobs_ac_uk"], log=lambda m: None)
+jobs = by_id["jobs_ac_uk"]
+limited_params = {**jobs["params"], "max_details": 4, "generic_detail_limit": 1}
+_, limited, _ = runner.run([{**jobs, "params": limited_params}], prof, settings, tmp, log=lambda m: None)
 R.Http = orig
 for st in status:
     print(f"  {st['source'][:45]:45s} {st['status']:6s} read={st['read']:3d} kept={st['kept']:2d} {st['note'][:80]}")
@@ -185,6 +199,9 @@ assert any("Strategy and Management" in t for t in titles)
 assert any("innovasjon" in t for t in titles)
 assert not any("Microfluidics" in t for t in titles)
 assert not any("Promotion Manager" in t for t in titles)
+assert "Doctoral Studentship" in titles
+assert "PhD Scholarship" not in titles
+assert limited[0]["status"] == "ok" and limited[0]["read"] == 4
 assert not any(p.country == "US" for p in positions)
 assert any(p.country == "US" for p in worldwide)
 eth = next(p for p in positions if p.source_id == "ethz_jobs")

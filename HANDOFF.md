@@ -65,7 +65,9 @@ OpenAlex
   budget is gone and resumes from cache the next day.
 - OR-lists of more than 10 `primary_topic.id` values are limited to 1 request/second (HTTP 429 with a message).
   The code therefore splits topics into chunks of 10 and sums counts (exact, one primary topic per work).
-  Per-author paper queries use no topic filter and keep field papers locally.
+  The per-author citation search keeps field papers locally. The separate latest-paper lookup
+  sorts by publication date and applies the same topic batches, year window and core-journal setting.
+  It can be turned off with `enrich.latest_paper` to save API requests.
 - `primary_location.source.is_core:true` (CWTS core journals) removes most predatory and local outlets
   (Indonesia drops from first to eighth place on the field topics).
 - `group_by` returns the top 200 groups per request; the tool uses page 1 only.
@@ -107,6 +109,8 @@ Job sites
   School); with `infer_country: true` the country is then read from employer, city and text (geo.py).
 - academics.de: category pages `/stellenanzeigen/position-doktorand/UQ==` (25 ads, paging parameter not found)
   and search `/stellenanzeigen?q=`; job pages carry JobPosting JSON-LD.
+  Both academics.de and jobs.ac.uk now use part of their existing detail-page limit to check ads
+  with a doctoral title whose keywords may appear only in the description.
 - AcademicTransfer: search pages are server-rendered (`/en/jobs/?q=`); the JSON API (api.academictransfer.com)
   needs a private token (HTTP 401) and is not used. Job JSON-LD sits in WebPage.mainEntity.
 - ETH Zurich: the public jobs page lists titles and links in server-rendered HTML. The

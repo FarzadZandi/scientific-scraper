@@ -18,6 +18,9 @@ def short_id(url_or_id: str | None) -> str:
 
 
 class OpenAlex:
+    PAPER_FIELDS = ("id,doi,display_name,publication_year,cited_by_count,"
+                    "primary_location,primary_topic")
+
     def __init__(self, http: Http, api_key: str | None = None):
         self.http = http
         self.api_key = (api_key or "").strip() or None
@@ -110,10 +113,25 @@ class OpenAlex:
         (No topic OR-list in the query, which keeps it fast and cheap.)"""
         flt = self.works_filter([], from_year, to_year, core_only, author=author_id)
         data = self._get("/works", filter=flt, sort="cited_by_count:desc", **{"per-page": per_page},
-                         select="id,doi,display_name,publication_year,cited_by_count,primary_location,primary_topic")
+                         select=self.PAPER_FIELDS)
         keep = set(topic_ids)
         return [w for w in (data or {}).get("results", [])
                 if short_id((w.get("primary_topic") or {}).get("id")) in keep]
+
+    def author_latest_field_work(self, author_id, topic_ids, from_year, to_year, core_only) -> dict:
+        """Read the newest result from each topic batch, within the same year and journal filters."""
+        newest = []
+        for chunk in _chunks(topic_ids, self.TOPIC_CHUNK):
+            flt = self.works_filter(chunk, from_year, to_year, core_only, author=author_id)
+            data = self._get("/works", filter=flt, sort="publication_date:desc,cited_by_count:desc",
+                             **{"per-page": 1}, select=self.PAPER_FIELDS + ",publication_date")
+            newest.extend((data or {}).get("results") or [])
+        return max(newest, key=publication_order, default={})
+
+
+def publication_order(work: dict) -> tuple:
+    return (work.get("publication_year") or 0, work.get("publication_date") or "",
+            work.get("cited_by_count") or 0)
 
 
 def _chunks(seq, n):
