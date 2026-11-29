@@ -38,7 +38,21 @@ output_dir: output
 cache_dir: auto
 cache_days: 30
 
-# A ROR page contains up to 20 organizations. The search quota is shared across countries.
+# Institution search. After build_institution_db.bat has run, the app searches each country's most
+# active institutions in your topics. Without the database it reads ROR registry pages instead.
 institution_search:
+  # Without the database: registry pages per country (up to 20 organizations per page).
   pages_per_country: 1
+  # Automatic searches per run with the optional Serper key, shared across countries.
   max_queries: 12
+  # With the database: institutions searched per country, most field works first.
+  top_per_country: 20
+  # Countries and ROR organization types kept in the database. Other ROR types: healthcare,
+  # company, funder, archive, other.
+  database_countries: ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR",
+                       "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK",
+                       "SI", "ES", "SE", "IS", "LI", "NO", "GB", "CH", "AL", "BA", "ME", "MK",
+                       "RS", "XK", "UA", "MD", "TR"]
+  database_types: [education, facility, government, nonprofit]
+  # With an OpenAlex key: most result pages per country and topic batch (200 institutions each).
+  max_openalex_pages: 50
