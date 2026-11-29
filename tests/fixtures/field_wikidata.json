@@ -1,0 +1,35 @@
+{
+ "_about": "Wikidata answers for tests/test_field_expand.py. Items for the song and the film are invented stand-ins; descriptions follow the 29 Nov 2026 live check (02_live_results.txt).",
+ "search": {
+  "entrepreneurship": [
+   {"id": "Q3908516", "label": "entrepreneurship", "description": "creation or extraction of economic value",
+    "match": {"type": "label", "language": "en", "text": "entrepreneurship"}}
+  ],
+  "family business": [
+   {"id": "Q91355021", "label": "Family Business", "description": "2004 vocal track by Kanye West",
+    "match": {"type": "label", "language": "en", "text": "Family Business"}},
+   {"id": "Q90000001", "label": "Family Business", "description": "1989 film by Sidney Lumet",
+    "match": {"type": "label", "language": "en", "text": "Family Business"}},
+   {"id": "Q90000002", "label": "family business", "description": "business owned and run by members of one family",
+    "match": {"type": "label", "language": "en", "text": "family business"}}
+  ],
+  "innovation management": [],
+  "strategy": [
+   {"id": "Q185451", "label": "strategy", "description": "high level plan to achieve one or more goals under conditions of uncertainty",
+    "match": {"type": "label", "language": "en", "text": "strategy"}}
+  ],
+  "medieval history": [
+   {"id": "Q27992545", "label": "medieval history", "description": "history during the Middle Ages",
+    "match": {"type": "label", "language": "en", "text": "medieval history"}}
+  ]
+ },
+ "entities": {
+  "Q3908516": {"labels": {"en": "entrepreneurship", "de": "Unternehmertum", "fr": "entrepreneuriat", "it": "imprenditorialità", "pl": "przedsiębiorczość"},
+               "aliases": {"en": ["entrepreneurialism"], "de": ["Entrepreneurship"]}},
+  "Q90000002": {"labels": {"en": "family business", "de": "Familienunternehmen", "fr": "entreprise familiale", "it": "impresa familiare"},
+                "aliases": {"en": ["family firm", "family-owned business"]}},
+  "Q185451": {"labels": {"en": "strategy", "de": "Strategie", "fr": "stratégie"}, "aliases": {}},
+  "Q27992545": {"labels": {"en": "medieval history", "de": "Mittlere Geschichte", "fr": "histoire médiévale", "it": "storia medievale", "pl": "historia średniowiecza"},
+                "aliases": {}}
+ }
+}

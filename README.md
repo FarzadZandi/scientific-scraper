@@ -106,3 +106,31 @@ The Coverage sheet shows how much of the active ROR registry matched and how muc
 Double-click `Professors\build_institution_db.bat`. It downloads the open ROR registry of research organizations (only when a newer release exists), keeps the active universities, research facilities, government and non-profit institutes in 41 European countries, and counts each institution's recent papers in your OpenAlex topics. The result is `Professors\output\Institutions_Europe_<date>.xlsx`: one row per institution with country, type, city, website, field works, rank in its country and links to ROR and OpenAlex, plus a summary per country. The first run takes a few minutes; later runs reuse the saved data.
 
 Once the database exists, **Search institutions** in the app uses it: for each country it searches the institutions with the most papers in your topics (`top_per_country` under `institution_search` in `professors_config.yaml`, default 20), so hospitals and companies no longer appear. Run the .bat again after you change topics. Countries without data, or topics without counts, still use the registry pages as before. Without an OpenAlex key only the 200 most active institutions per country are counted, so small ones may show 0 field works. Countries and organization types are settings under `institution_search`.
+
+## Field expansion
+
+Double-click `Professors\expand_field.bat` and type a few keywords for your field, separated by commas, for
+example `entrepreneurship, family business, innovation management, strategy` or `medieval history`. The tool looks
+them up in OpenAlex and Wikidata and opens `Professors\output\Field_<date>_<keywords>.xlsx`:
+
+- **Topics**: core topics (what your keywords are about) and adjacent topics (where the most active authors in
+  those topics also publish), each with a weight from 0 to 1 and the reason it was chosen. Candidates that were
+  left out, and topics in your settings that the keywords did not find, are listed too.
+- **Keywords**: related English keywords from OpenAlex.
+- **Translations**: your keywords in other European languages from Wikidata. Wikidata sometimes lists another
+  meaning first (a song called "Family Business"), so an item is used only when its description fits a field of
+  study or concept. Every translation is marked "check".
+- **Journals**: whether to keep `core_journals_only` on. History and similar fields need it off.
+
+Back in the window, type **Y** to save the result in `professors_config.yaml` (your current topics are replaced),
+**K** to keep your current topics and add the new ones, or press Enter to change nothing. Saving keeps a copy of the
+old file in the output folder (`professors_config_<date>.yaml.bak`). It writes the topics, their weights and tiers
+(`topic_weights`), one fit-term theme per keyword (your own themes stay), `core_journals_only` and a record of the
+run (`field_profile`). Countries, keys and other settings stay as they are. A run costs about one or two US cents
+of the OpenAlex budget; running it again with the same keywords within 30 days is free.
+
+Optional settings under `field_expansion:` in `professors_config.yaml`, with their defaults: `min_share: 0.02`
+(share of a keyword's works a core topic needs), `min_lift: 3` (times its usual share), `broad_below: 0.10`,
+`max_core: 30`, `max_adjacent: 20`, `adjacent_min_author_share: 0.03`, `fit_weight: 2`, `languages` (30 European
+languages) and `max_cost_usd: 0.10`. Command line:
+`python -m professor_finder.field_expand --keywords "..." [--write] [--keep-current] [--core-only]`.
