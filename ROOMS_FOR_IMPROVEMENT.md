@@ -9,7 +9,7 @@ check before a source counts as automated, tests offline).
 | Area | Limit | Why |
 |---|---|---|
 | Europe-wide ads | EURAXESS and Academic Positions are links only | EURAXESS robots.txt disallows `/jobs/*` and `/*?`; Academic Positions answers scripts with HTTP 403 (Cloudflare) |
-| Countries read automatically | UK (jobs.ac.uk, which also carries some European ads), Germany (academics.de), Netherlands (AcademicTransfer), Sweden (Platsbanken, 13 Varbi feeds), Norway (Jobbnorge) | the other countries have search links only |
+| Countries with local sources read automatically | UK (jobs.ac.uk, which also carries some European ads), Germany (academics.de), Netherlands (AcademicTransfer), Switzerland (ETH Zurich), Sweden (Platsbanken, 13 Varbi feeds), Norway (Jobbnorge) | the other countries have search links |
 | Arbeitsagentur | manual search links | Jobsuche terms restrict automated access |
 | academics.de | first page of each category plus 9 searches | the paging parameter was not found |
 | Professors, LinkedIn | 21 of 240 verified profile URLs in the DE/AT/CH test | LinkedIn is never scraped; ORCID and Wikidata rarely hold it |
@@ -35,7 +35,7 @@ Done when: at least one Europe-wide source returns ads in a live run from the ow
 - Denmark: Jobindex research category (check robots.txt and RSS); university systems (Emply,
   HR-Manager) often have XML feeds for AU, DTU, CBS, SDU, AAU. KU's own page no longer lists jobs.
 - Finland: the public Tyomarkkinatori service (check for an open API).
-- Switzerland: ETH Zurich and myScience feeds.
+- Switzerland: ETH Zurich is live with a listing reader. Check myScience feeds.
 - Austria: university job portals (Vienna, WU, JKU, Innsbruck) for prae-doc posts.
 - Belgium: KU Leuven and Ghent University job sites.
 - France: doctorat.gouv.fr (national doctoral platform, beta since 9 Feb 2026) and ABG.

@@ -10,7 +10,7 @@ reads `AGENTS.md` automatically. Then paste the first prompt below.
 
 ## Option B: ChatGPT
 
-Upload `Scientific_Scraper_for_GPT.zip` (same folder, without results and caches) to a ChatGPT
+Upload `Scientific_Scraper_for_GPT.zip` (source and templates from the latest Git commit) to a ChatGPT
 project or chat, then paste the first prompt below. ChatGPT cannot run the tools on your PC; it
 returns changed files, which you copy into the folder and test with `run_tests.bat`.
 
@@ -34,7 +34,7 @@ by double-click, so every new feature needs a .bat file or a setting in a YAML f
 ## What I (the owner) still do myself
 
 - Request the free OpenAlex key (`Professors\get_openalex_key.bat`, then click the link in the
-  e-mail and paste the key into `professors_config.yaml`). Needed for a worldwide professor run.
+  e-mail and paste the key into `professors_config.yaml`). Needed for a broad professor run.
 - Save searches with e-mail alerts on EURAXESS and Academic Positions (free accounts): the two
   largest Europe-wide boards cannot be read by a script.
 - Optional: a Brave Search or Serper API key for more verified LinkedIn URLs.

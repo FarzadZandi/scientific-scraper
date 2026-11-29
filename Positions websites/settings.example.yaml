@@ -4,5 +4,7 @@ request_delay_seconds: 2.0
 max_details_per_source: 60
 respect_robots_txt: true
 profile: profiles/my_field.yaml
+# europe uses the registry's European countries. all includes worldwide results.
+country_scope: europe
 output_dir: output
 cache_dir: auto

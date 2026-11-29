@@ -356,8 +356,16 @@ sources:
   country: Switzerland
   type: University job portal
   url: https://jobs.ethz.ch/
-  adapter: link_only
-  verified: "2026-11-29: seen in web search"
+  coverage: University vacancies including PhD positions across its disciplines
+  access: Public listing with job titles and links
+  adapter: html_css
+  params:
+    listing_urls: ["https://jobs.ethz.ch/"]
+    item: ".job-ad__item__wrapper"
+    title: ".job-ad__item__title"
+    link: "a.job-ad__item__link[href*='/job/view/']"
+    employer: ".job-ad__item__company"
+  verified: "2026-11-29: live scripts read 138 listing ads and kept one with a robotics profile"
 
 - id: unisg_jobs
   name: University of St.Gallen jobs

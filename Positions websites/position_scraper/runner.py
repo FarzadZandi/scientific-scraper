@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .adapters import ADAPTERS
 from .dedup import dedupe
+from .geo import EUROPEAN_COUNTRIES
 from .http import Blocked, Http
 from .profile import Profile
 from .registry import normalize_country
@@ -14,6 +15,9 @@ from .store import Store
 
 def run(sources: list[dict], profile: Profile, settings: dict, base: Path, only: list[str] | None = None,
         log=print):
+    scope = settings.get("country_scope", "all")
+    if scope not in ("europe", "all"):
+        raise ValueError("Set country_scope to europe or all in settings.yaml.")
     email = (settings.get("contact_email") or "").strip()
     ua = "PhDPositionScraper/1.0 (personal academic job search" + (f"; {email}" if email else "") + ")"
     http = Http(base / settings.get("cache_dir", "cache") / "http", ua,
@@ -60,6 +64,8 @@ def run(sources: list[dict], profile: Profile, settings: dict, base: Path, only:
             if not p.country:
                 p.country = s.get("country_name", "")
             p.country = normalize_country(p.country)
+            if scope == "europe" and p.country not in EUROPEAN_COUNTRIES | {"Europe (country not stated)", "Europe"}:
+                continue
             profile.evaluate(p)
             if profile.keep(p):
                 kept.append(p)

@@ -107,6 +107,9 @@ Job sites
   and search `/stellenanzeigen?q=`; job pages carry JobPosting JSON-LD.
 - AcademicTransfer: search pages are server-rendered (`/en/jobs/?q=`); the JSON API (api.academictransfer.com)
   needs a private token (HTTP 401) and is not used. Job JSON-LD sits in WebPage.mainEntity.
+- ETH Zurich: the public jobs page lists titles and links in server-rendered HTML. The
+  `html_css` adapter read 138 vacancies and kept one with a robotics profile on 29 Nov 2026.
+  The adapter reads listing metadata. Open the vacancy link for the full ad and deadline.
 - Bundesagentur für Arbeit Jobsuche (AfA): manual search links only. The original live run checked
   search results, but a further review found that the [Jobsuche terms](https://www.arbeitsagentur.de/nutzungsbedingungen-jobboerse)
   prohibit robots and unauthorized API access. The Daily PhD tool has fuller detail parsing.

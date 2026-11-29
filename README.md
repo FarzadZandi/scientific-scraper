@@ -19,6 +19,8 @@ Two Windows tools for finding researchers and PhD positions in the field you cho
 
 The example YAML files document additional settings. To change field keywords later, edit
 `fit_terms` in the professor config and `keywords` and `search_queries` in the position profile.
+New installs keep European vacancies. Change `country_scope` to `all` in position settings for
+worldwide results.
 
 ## 1. Professors
 
@@ -60,7 +62,7 @@ If the daily budget runs out, run again the next day: everything already fetched
 | `sources.yaml` | One entry per site; add a site here. |
 
 Read automatically (tested in a live run on 29 Nov 2026): jobs.ac.uk (UK plus European ads),
-academics.de, AcademicTransfer, Jobbnorge,
+academics.de, AcademicTransfer, ETH Zurich, Jobbnorge,
 Arbetsformedlingen Platsbanken, and 13 Swedish university feeds on Varbi.
 
 Not readable by a script, so they get search links in the workbook instead:

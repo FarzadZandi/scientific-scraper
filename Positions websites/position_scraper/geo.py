@@ -24,6 +24,8 @@ EUROPE = [
     ("San Marino", "SM", "", ""),
 ]
 COUNTRY_ORDER = {c[0]: i for i, c in enumerate(EUROPE)}
+EUROPEAN_COUNTRIES = frozenset(COUNTRY_ORDER) | {"Monaco", "Vatican City", "Gibraltar", "Isle of Man",
+                                               "Jersey", "Guernsey", "Faroe Islands"}
 ALIASES = {"czech republic": "Czechia", "the netherlands": "Netherlands", "holland": "Netherlands",
            "deutschland": "Germany", "sverige": "Sweden", "norge": "Norway", "danmark": "Denmark",
            "suomi": "Finland", "österreich": "Austria", "osterreich": "Austria", "schweiz": "Switzerland",

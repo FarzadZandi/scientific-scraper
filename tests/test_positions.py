@@ -136,8 +136,15 @@ class FakeHttp(Http):
             return 200, '<a href="/en/jobs/365352/fully-funded-phd-position-in-strategy-and-entrepreneurship-at-rsm/">Fully funded PhD position in Strategy and Entrepreneurship at RSM</a>', url
         if "academictransfer.com/en/jobs/365352" in url:
             return 200, (FX / "at_ad.html").read_text(encoding="utf-8"), url
+        if url == "https://jobs.ethz.ch/":
+            return 200, ('<li class="job-ad__item__wrapper">'
+                         '<a class="job-ad__item__link" href="/job/view/example">'
+                         '<h3 class="job-ad__item__title">Doctoral Position in Technology Transfer</h3>'
+                         '<div class="job-ad__item__company">ETH Zurich</div></a></li>'), url
         if "jobs.ac.uk/sitemap.xml" in url:
-            return 200, "<urlset><url><loc>https://www.jobs.ac.uk/job/DTS675/phd-studentship-understanding-digital-adoption-through-entrepreneurial-ecosystems</loc></url><url><loc>https://www.jobs.ac.uk/job/DTS722/lecturer-in-pharmacy-practice</loc></url><url><loc>https://www.jobs.ac.uk/job/DTK395/phd-in-business-administration-and-management</loc></url></urlset>", url
+            return 200, "<urlset><url><loc>https://www.jobs.ac.uk/job/DTS675/phd-studentship-understanding-digital-adoption-through-entrepreneurial-ecosystems</loc></url><url><loc>https://www.jobs.ac.uk/job/DTS722/lecturer-in-pharmacy-practice</loc></url><url><loc>https://www.jobs.ac.uk/job/DTK395/phd-in-business-administration-and-management</loc></url><url><loc>https://www.jobs.ac.uk/job/DTS723/phd-in-entrepreneurship</loc></url></urlset>", url
+        if "jobs.ac.uk/job/DTS723" in url:
+            return 200, '<script type="application/ld+json">{"@type":"JobPosting","title":"PhD in Entrepreneurship","description":"Includes a visit to Berlin.","jobLocation":{"address":{"addressCountry":"US","addressRegion":"California"}}}</script>', url
         if "jobs.ac.uk/job/DTK395" in url:
             return 200, '<script type="application/ld+json">{"@type":"JobPosting","title":"PhD in Business Administration and Management","description":"Doctoral programme in entrepreneurship and strategy.","hiringOrganization":{"name":"Bocconi University"},"jobLocation":[{"@type":"Place","address":{"@type":"PostalAddress","addressRegion":"Europe","addressCountry":"United Kingdom"}}],"validThrough":"2027-01-18"}</script>', url
         if "jobs.ac.uk/job/DTS675" in url:
@@ -153,7 +160,8 @@ import position_scraper.runner as R
 orig = R.Http
 R.Http = FakeHttp
 tmp = Path(tempfile.mkdtemp())
-settings = {"cache_dir": str(tmp / "cache"), "request_delay_seconds": 0, "max_details_per_source": 20}
+settings = {"cache_dir": str(tmp / "cache"), "request_delay_seconds": 0, "max_details_per_source": 20,
+            "country_scope": "europe"}
 sources = registry.load_sources(ROOT / "sources.yaml")
 by_id = {s["id"]: s for s in sources}
 assert by_id["euraxess"]["adapter"] == "link_only" and by_id["academicpositions"]["adapter"] == "link_only"
@@ -164,6 +172,8 @@ assert len(by_id["varbi_universities"]["params"]["subdomains"]) == 13
 # the AP reader still works when a site allows it: switch it on here to test merging across sites
 by_id["academicpositions"]["adapter"] = "jsonld_listing"
 positions, status, stats = runner.run(sources, prof, settings, tmp, log=lambda m: None)
+worldwide, _, _ = runner.run(sources, prof, {**settings, "country_scope": "all"}, tmp,
+                             only=["jobs_ac_uk"], log=lambda m: None)
 R.Http = orig
 for st in status:
     print(f"  {st['source'][:45]:45s} {st['status']:6s} read={st['read']:3d} kept={st['kept']:2d} {st['note'][:80]}")
@@ -175,6 +185,11 @@ assert any("Strategy and Management" in t for t in titles)
 assert any("innovasjon" in t for t in titles)
 assert not any("Microfluidics" in t for t in titles)
 assert not any("Promotion Manager" in t for t in titles)
+assert not any(p.country == "US" for p in positions)
+assert any(p.country == "US" for p in worldwide)
+eth = next(p for p in positions if p.source_id == "ethz_jobs")
+assert eth.country == "Switzerland" and eth.employer == "ETH Zurich"
+assert eth.url == "https://jobs.ethz.ch/job/view/example"
 rsm = [p for p in positions if "Strategy and Entrepreneurship" in p.title]
 assert len(rsm) == 1 and rsm[0].also_on, "RSM ad from AP and AcademicTransfer must be merged"
 boc = [p for p in positions if p.employer == "Bocconi University"]

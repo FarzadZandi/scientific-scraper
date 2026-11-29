@@ -57,7 +57,15 @@ class FakeHttp(Http):
         raise AssertionError("unexpected url " + full)
 
 tmp = Path(tempfile.mkdtemp())
-cfg = config_mod.load(ROOT / "professors_config.yaml")
+test_config = tmp / "professors_config.yaml"
+test_config.write_text(
+    "cache_dir: cache\n"
+    "topics: [T11843, T10058, T10003, T13151, T12885, T13276, "
+    "T11903, T11995, T13402, T12225, T10910]\n"
+    "fit_terms:\n  Digital: {weight: 3, terms: [digital*]}\n",
+    encoding="utf-8",
+)
+cfg = config_mod.load(test_config)
 cfg["cache_dir"] = tmp / "cache"; cfg["output_dir"] = tmp / "out"
 cfg["country_groups"] = [{"name": "Europe", "countries": ["DE"], "max_per_country": 3}]
 f = Finder(cfg, log=print)

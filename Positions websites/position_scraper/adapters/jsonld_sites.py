@@ -14,13 +14,13 @@ from bs4 import BeautifulSoup
 
 from ..http import Blocked
 from ..jsonld import job_postings, normalize
-from ..geo import infer_country
+from ..geo import infer_country, normalize_country
 from .base import Adapter
 
 # jobs.ac.uk gives addressCountry "United Kingdom" for every ad and puts "Europe" in addressRegion for
 # ads elsewhere in Europe; with params.infer_country the country is then read from employer and text.
 UK_REGION_WORDS = ("england", "london", "wales", "scotland", "northern ireland", "channel islands",
-                   "isle of man", "home counties")
+                   "isle of man", "home counties", "midlands", "yorkshire")
 
 
 class JsonLdListing(Adapter):
@@ -100,7 +100,7 @@ class JsonLdListing(Adapter):
                 j = normalize(jobs[0])
                 country = j["country"]
                 region = j["region"].strip()
-                if self.params.get("infer_country") and region and \
+                if self.params.get("infer_country") and normalize_country(country) in ("", "United Kingdom") and region and \
                         not any(w in region.lower() for w in UK_REGION_WORDS):
                     if "ireland" in region.lower():
                         country = "Ireland"
