@@ -75,7 +75,7 @@ Scientific Scraper/
   Professors/
     professor_finder/         http, openalex, orcid, wikidata, linkedin, scoring, finder, excel, config, countries
     professors_config.yaml    topics, countries, limits, fit terms, optional keys
-    run_professors_test.bat   DE, AT, CH; works without a key
+    run_professors_test.bat   quick run for the first three configured countries
     run_professors.bat        every country in the config
     get_openalex_key.bat      requests a free OpenAlex key by e-mail (the owner clicks the link himself)
     known_contacts.csv        names he already knows; marked "Already known"

@@ -29,7 +29,7 @@ clickable LinkedIn, ORCID, Google Scholar and website links.
 
 | File | What it does |
 |---|---|
-| `run_professors_test.bat` | Germany, Austria and Switzerland only. Works without a key. A few minutes. |
+| `run_professors_test.bat` | Quick run for up to your first three configured countries. |
 | `run_professors.bat` | Every country in `professors_config.yaml`. |
 | `find_topics.bat` | Find OpenAlex topic IDs in your discipline. |
 | `get_openalex_key.bat` | Requests a free OpenAlex key by e-mail. With the key the daily budget is $1 instead of $0.10. |

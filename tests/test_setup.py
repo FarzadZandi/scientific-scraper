@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +27,6 @@ with TemporaryDirectory() as temp:
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, destination)
     with TemporaryDirectory() as cache:
-        from unittest.mock import patch
         with patch("professor_finder.config.Path.home", return_value=Path(cache)):
             created = configure(root, "History", ["medieval history", "Mittelalter"], ["T12345"], ["NO", "GB"])
             assert len(created) == 3
@@ -56,4 +55,18 @@ assert http.get_json.call_args.kwargs["params"]["search"] == "medieval history"
 log = Mock()
 assert cmd_run({"topic_ids": []}, SimpleNamespace(), log) == 1
 assert "find_topics.bat" in log.call_args.args[0]
+with TemporaryDirectory() as temp:
+    quick_config = {
+        "topic_ids": ["T12345"], "output_dir": temp,
+        "country_groups": [{"countries": ["NO", "GB"], "max_per_country": 40}],
+    }
+    with patch("professor_finder.__main__.Finder") as finder, patch("professor_finder.excel.write"):
+        instance = finder.return_value
+        instance.run.return_value = []
+        instance.http.stats = {"requests": 0, "cache_hits": 0, "errors": 0, "openalex_cost_usd": 0.0}
+        instance.http.openalex_remaining_usd = None
+        assert cmd_run(quick_config, SimpleNamespace(countries=None, quick=True, offline=False), log) == 0
+        instance.run.assert_called_once_with(only_countries=["NO", "GB"])
+        assert finder.call_args.args[0]["country_groups"][0]["max_per_country"] == 5
+        assert quick_config["country_groups"][0]["max_per_country"] == 40
 print("Setup, topic lookup and position queries passed for a history profile.")

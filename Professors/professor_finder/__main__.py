@@ -37,12 +37,24 @@ def cmd_run(cfg, args, log):
     if not cfg["topic_ids"]:
         log("Choose OpenAlex topics before running. Use find_topics.bat and add the IDs to professors_config.yaml.")
         return 1
+    only = [c.strip().upper() for c in args.countries.split(",")] if args.countries else None
+    if args.quick:
+        groups = cfg["country_groups"]
+        if not only:
+            only = list(dict.fromkeys(c for group in groups if isinstance(group.get("countries"), list)
+                                      for c in group["countries"]))[:3]
+        if not only:
+            log("Set at least one explicit country in professors_config.yaml for a quick run.")
+            return 1
+        cfg = {**cfg, "country_groups": [
+            {**group, "max_per_country": min(5, int(group.get("max_per_country", 50)))}
+            for group in groups
+        ]}
     finder = Finder(cfg, log=log)
     if finder.oa.api_key:
         log("OpenAlex key found: full daily budget ($1).")
     else:
         log("No OpenAlex key: small shared budget ($0.10/day). Fine for a test run of a few countries.")
-    only = [c.strip().upper() for c in args.countries.split(",")] if args.countries else None
     if args.offline:
         finder.http.offline = True
     people = finder.run(only_countries=only)
@@ -127,6 +139,7 @@ def main(argv=None):
     ap.add_argument("command", nargs="?", default="run", choices=["run", "topics", "check", "get-key"])
     ap.add_argument("--config", default=str(HERE / "professors_config.yaml"))
     ap.add_argument("--countries", help="comma-separated ISO codes, e.g. DE,AT,CH (default: all in config)")
+    ap.add_argument("--quick", action="store_true", help="test up to three configured countries with a small limit")
     ap.add_argument("--offline", action="store_true", help="use cached responses only")
     ap.add_argument("--email", help="for get-key")
     ap.add_argument("--query", help="search OpenAlex topics in any discipline")
