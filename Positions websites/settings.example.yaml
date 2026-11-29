@@ -1,0 +1,8 @@
+# Setup.bat creates settings.yaml for your own settings.
+contact_email: ""
+request_delay_seconds: 2.0
+max_details_per_source: 60
+respect_robots_txt: true
+profile: profiles/my_field.yaml
+output_dir: output
+cache_dir: auto

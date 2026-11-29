@@ -1,0 +1,37 @@
+# Setup.bat creates professors_config.yaml for your own settings.
+openalex_api_key: ""
+contact_email: ""
+search_api:
+  provider: none
+  api_key: ""
+  max_queries_per_run: 200
+
+# Use find_topics.bat to look up OpenAlex IDs such as T12345.
+topics: []
+fit_terms: {}
+# Set to false for fields where conference proceedings or less represented journals matter.
+core_journals_only: true
+from_year: 2019
+# auto uses the current year.
+to_year: auto
+country_groups:
+  - name: Europe
+    countries: ["DE", "AT", "CH", "NL", "BE", "LU", "DK", "SE", "NO", "FI", "IS",
+                "GB", "IE", "FR", "IT", "ES", "PT", "PL", "CZ", "SK", "HU", "SI",
+                "HR", "EE", "LV", "LT", "RO", "BG", "GR", "CY", "MT", "LI", "RS",
+                "BA", "ME", "MK", "AL", "UA", "MD", "TR", "AD", "AM", "AZ", "GE",
+                "XK", "MC", "SM"]
+    max_per_country: 40
+
+min_field_works: 3
+min_field_share: 0.15
+min_h_index: 6
+exclude_ranks: ["PhD candidate", "Early career (est.)", "Emeritus / retired"]
+enrich:
+  orcid: true
+  wikidata: true
+  key_papers: true
+known_contacts_file: known_contacts.csv
+output_dir: output
+cache_dir: auto
+cache_days: 30

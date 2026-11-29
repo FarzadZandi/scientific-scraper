@@ -1,0 +1,35 @@
+# Template profile for any field. Copy to profiles/<your-name>.yaml, edit, and run:
+#   run_positions.bat --profile profiles/<your-name>.yaml
+
+name: "My field"
+
+# Labels: PhD, Predoc, WiMi (PhD possible), Research assistant/associate, Postdoc, Faculty, Other
+# ("(from text)" = the title names no type, but the ad text offers a doctorate)
+keep_position_types: [PhD, Predoc, "WiMi (PhD possible)", "PhD (from text)", "Predoc (from text)"]
+# A core term in the title scores 8 (4 x 2), a related term 4. Start at 5 and lower it if too little comes back.
+min_score: 5
+
+search_queries:
+  - PhD <topic 1>
+  - PhD <topic 2>
+
+# weight: [terms]; title hits count twice. Add the terms in the local languages you care about.
+# Keep generic words (management, strategy, digital) at weight 1: alone they also fit engineering posts.
+keywords:
+  4: ["<core term>", "<core term in German>"]
+  2: ["<related term>"]
+  1: ["<broad discipline>"]
+
+negative_keywords:
+  4: ["<field you never want>"]
+
+require_any: []
+
+gates:
+  - flag: "German required"
+    structured_languages: [GERMAN]
+    patterns:
+      - "(sehr gute|fließende|verhandlungssichere|gute)\\s+(deutsch|deutschkenntnisse)"
+      - "(fluent|excellent|very good|native)\\W+(\\w+\\W+){0,3}german"
+
+flag_ad_languages: [de, nl, fr, it, es, sv, no/da, fi, pl, pt]

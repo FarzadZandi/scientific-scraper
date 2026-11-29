@@ -1,0 +1,153 @@
+"""Command line: python -m professor_finder [run|topics|check|get-key] [options]"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import requests
+
+from . import config as config_mod
+from . import excel
+from .finder import Finder, to_dicts
+from .http import Http
+from .openalex import OpenAlex
+
+HERE = Path(__file__).resolve().parent.parent
+
+
+class Logger:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.fh = path.open("a", encoding="utf-8")
+
+    def __call__(self, msg: str):
+        line = f"{datetime.now():%H:%M:%S} {msg}"
+        try:
+            print(line, flush=True)
+        except UnicodeEncodeError:
+            print(line.encode("ascii", "replace").decode(), flush=True)
+        self.fh.write(line + "\n")
+        self.fh.flush()
+
+
+def cmd_run(cfg, args, log):
+    if not cfg["topic_ids"]:
+        log("Choose OpenAlex topics before running. Use find_topics.bat and add the IDs to professors_config.yaml.")
+        return 1
+    finder = Finder(cfg, log=log)
+    if finder.oa.api_key:
+        log("OpenAlex key found: full daily budget ($1).")
+    else:
+        log("No OpenAlex key: small shared budget ($0.10/day). Fine for a test run of a few countries.")
+    only = [c.strip().upper() for c in args.countries.split(",")] if args.countries else None
+    if args.offline:
+        finder.http.offline = True
+    people = finder.run(only_countries=only)
+    stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
+    out_dir = Path(cfg["output_dir"])
+    xlsx = excel.write(people, cfg, out_dir / f"Professors_{stamp}.xlsx", finder.http.stats, finder.notes)
+    (out_dir / f"Professors_{stamp}.json").write_text(
+        json.dumps(to_dicts(people), ensure_ascii=False, indent=1), encoding="utf-8")
+    s = finder.http.stats
+    log(f"Done: {len(people)} professors -> {xlsx}")
+    log(f"Requests {s['requests']}, from cache {s['cache_hits']}, errors {s['errors']}, "
+        f"OpenAlex cost ${s['openalex_cost_usd']:.4f}"
+        + (f", budget left ${finder.http.openalex_remaining_usd:.4f}" if finder.http.openalex_remaining_usd is not None else ""))
+    for n in finder.notes:
+        log("NOTE: " + n)
+    return 0
+
+
+def cmd_topics(cfg, args, log):
+    query = (input("Search OpenAlex topics (e.g. medieval history): ") if args.prompt else args.query or "").strip()
+    if not query:
+        log("Enter a topic search in find_topics.bat or pass --query.")
+        return 1
+    http = Http(cfg["cache_dir"], "ProfessorFinder/1.0", log=log)
+    oa = OpenAlex(http, cfg.get("openalex_api_key"))
+    rows = []
+    for t in oa.search_topics(query):
+        topic_id = t["id"].split("/")[-1]
+        rows.append((topic_id, t["display_name"], (t.get("subfield") or {}).get("display_name", ""),
+                     (t.get("field") or {}).get("display_name", ""), t.get("works_count", 0)))
+        log(f"{topic_id}  {t['display_name']}")
+    path = Path(cfg["output_dir"]) / "openalex_topics.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    import csv
+    with path.open("w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["topic_id", "name", "subfield", "field", "works_count", "in_my_config"])
+        for r in rows:
+            w.writerow(list(r) + ["yes" if r[0] in cfg["topic_ids"] else ""])
+    log(f"{len(rows)} topics written to {path}")
+    if rows:
+        log("Add the relevant IDs under topics in professors_config.yaml, for example: topics: [T12345]")
+    return 0
+
+
+def cmd_check(cfg, args, log):
+    tests = {
+        "OpenAlex": "https://api.openalex.org/works?per-page=1"
+                    + (f"&api_key={cfg['openalex_api_key']}" if cfg.get("openalex_api_key") else ""),
+        "ORCID": "https://pub.orcid.org/v3.0/0000-0002-7838-8792/person",
+        "Wikidata": "https://query.wikidata.org/sparql?format=json&query=ASK%7B%7D",
+    }
+    ok = True
+    for name, url in tests.items():
+        try:
+            r = requests.get(url, timeout=30, headers={"Accept": "application/json",
+                                                       "User-Agent": "ProfessorFinder/1.0 (check)"})
+            extra = ""
+            if name == "OpenAlex":
+                extra = f" | budget left today: ${r.headers.get('X-RateLimit-Remaining-USD', '?')}"
+            log(f"{name}: HTTP {r.status_code}{extra}")
+            ok &= r.status_code == 200
+        except requests.RequestException as exc:
+            log(f"{name}: FAILED ({exc})")
+            ok = False
+    return 0 if ok else 1
+
+
+def cmd_get_key(cfg, args, log):
+    if not args.email:
+        log("Give your e-mail: python -m professor_finder get-key --email you@example.com")
+        return 1
+    r = requests.post("https://api.openalex.org/api-keys", json={"email": args.email}, timeout=30)
+    log(f"HTTP {r.status_code}: {r.text[:500]}")
+    log("Open the activation e-mail from OpenAlex, click the link, then paste the key into "
+        "professors_config.yaml (openalex_api_key).")
+    return 0 if r.ok else 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="professor_finder", description=__doc__)
+    ap.add_argument("command", nargs="?", default="run", choices=["run", "topics", "check", "get-key"])
+    ap.add_argument("--config", default=str(HERE / "professors_config.yaml"))
+    ap.add_argument("--countries", help="comma-separated ISO codes, e.g. DE,AT,CH (default: all in config)")
+    ap.add_argument("--offline", action="store_true", help="use cached responses only")
+    ap.add_argument("--email", help="for get-key")
+    ap.add_argument("--query", help="search OpenAlex topics in any discipline")
+    ap.add_argument("--prompt", action="store_true", help="prompt for an OpenAlex topic search")
+    args = ap.parse_args(argv)
+    cfg = config_mod.load(Path(args.config))
+    log = Logger(Path(cfg["output_dir"]) / "run_log.txt")
+    log(f"--- professor_finder {args.command} ---")
+    if cfg.get("cache_note"):
+        log(cfg["cache_note"])
+    handler = {"run": cmd_run, "topics": cmd_topics, "check": cmd_check, "get-key": cmd_get_key}[args.command]
+    try:
+        return handler(cfg, args, log)
+    except KeyboardInterrupt:
+        log("Stopped by user.")
+        return 130
+    except Exception:
+        import traceback
+        log("ERROR, the run stopped:\n" + traceback.format_exc())
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

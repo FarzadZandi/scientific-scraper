@@ -1,0 +1,109 @@
+# Field profile: which ads count as relevant, and which warnings to show.
+# Copy this file to make a profile for someone else (see _template.yaml).
+
+name: "entrepreneurship, family business, strategy, innovation, digitalization"
+
+# Position types to keep. The scraper labels every ad with one of:
+# PhD, Predoc, WiMi (PhD possible), Research assistant/associate, Postdoc, Faculty, Other
+# ("(from text)" = the title names no type, but the ad text offers a doctorate)
+keep_position_types: [PhD, Predoc, "WiMi (PhD possible)", "PhD (from text)", "Predoc (from text)"]
+
+# An ad is kept when its score reaches min_score. A keyword in the title counts twice.
+min_score: 5
+
+# Used for search links and for sites that need a search term.
+search_queries:
+  - PhD entrepreneurship
+  - PhD family business
+  - PhD innovation management
+  - PhD strategic management
+  - PhD international business
+  - PhD digital transformation
+
+# weight: [terms]. * matches any ending; matching ignores case and accents.
+# Generic words (management, strategy, digital) carry low weights on purpose: alone they also describe
+# engineering and science posts ("thermal management", "digital twin").
+keywords:
+  4: [entrepreneur*, "family business*", "family firm*", "family enterprise*", familienunternehm*,
+      "new venture*", start-up*, startup*, incubat*, "business accelerator*", "startup accelerator*",
+      "entrepreneurial ecosystem*", gründung*, grundung*, gruender*, unternehmertum, entreprenørskap,
+      entreprenorskap, entreprenörskap, iværksætteri, ivaerksaetteri, yrittäjyys, yrittajyys, ondernemerschap,
+      familiebedrijf*, familjeföretag*, familjeforetag*, familiebedrift*, familievirksomhed*, entrepreneuriat,
+      imprenditorialit*, emprendimiento, empreendedorismo]
+  3: ["SME", "SMEs", "small and medium*", mittelstand*, KMU, SMV, "små och medelstora", "små og mellomstore",
+      småföretag*, smaforetag*, "digital transformation", digitali*, "strategic management",
+      "strategisches management", "international business", "innovation management", "technology management",
+      "management of technology", "venture capital", "corporate entrepreneurship", "business model*",
+      geschäftsmodell*, geschaftsmodell*, affärsmodell*, affarsmodell*, forretningsmodel*, "family owned",
+      "succession", "international entrepreneurship", "academic entrepreneurship", "technology transfer",
+      "spin-off*", "spinoff*", "innovation ecosystem*", "startup ecosystem*", "start-up ecosystem*",
+      "business ecosystem*", "platform ecosystem*", "industrial engineering and management", "industriell ekonomi",
+      innovationsledning, teknologiledelse, innovationsmanagement]
+  2: [innovation*, innovasjon, strategy, strategie*, strategi, internationali*, "digital platform*",
+      "corporate governance", "organization studies", "organisation studies", "business administration",
+      betriebswirtschaft*, unternehmensführung, unternehmensfuhrung, "management science", "industrial economics",
+      företagsekonomi, foretagsekonomi, bedriftsøkonomi, bedriftsokonomi, "business economics", ledelse,
+      "economics of innovation", "business school", "management studies", "management research",
+      "business and management", "management and organi?ation*", "strategy and management", "school of management",
+      "department of management", organisering]
+  1: [management, business, economics, wirtschaftswissenschaft*, økonomi, ekonomi, "organi?ation*",
+      "public policy", "information systems", sustainab*, "social science*", digital, "artificial intelligence",
+      strategisch*, leadership]
+
+# Subtracted: title hits count twice, ad-text hits half. When the title also holds a field term of
+# weight 3 or more, title hits count half too (a business PhD set in the battery industry stays in).
+negative_keywords:
+  4: [chemistry, chemical, physics, biolog*, biomedic*, medicine, medical, clinical, nursing, pharmac*,
+      neuroscien*, oncolog*, genomic*, genome*, protein*, molecular, "materials science", geolog*, astronom*,
+      "computer vision", robotic*, "electrical engineering", "mechanical engineering", "civil engineering",
+      agricultur*, veterinar*, odontolog*, ecology, marine, hydrolog*, linguistic*, theolog*, archaeolog*,
+      musicolog*, philosoph*, quantum, photonic*, semiconductor*, battery, batteries, catalys*, microbio*,
+      immunolog*, "control engineering", "systems engineering", thermal, "fluid dynamic*", aerospace, wireless,
+      telecommunicat*, "signal processing", "power system*", "power grid*", "smart grid*", elnät, elnat,
+      metamaterial*, ocean*, "climate model*", tropic*, biodiversity, geophys*, seismic, atmospher*,
+      "remote sensing", "electric vehicle*", "radio access", nuclear, radiolog*]
+  2: [psycholog*, "law", juridi*, history, pedagog*, nutrition, sport*, literature, geograph*, "digital twin*",
+      ecosystem restoration, "ecosystem service*", forestry]
+
+# Ads must contain at least one of these anywhere (leave empty to switch off).
+require_any: []
+
+# Warnings shown in the "Flags" column. Patterns are regular expressions (case-insensitive).
+gates:
+  - flag: "German required"
+    structured_languages: [GERMAN]
+    patterns:
+      - "(sehr gute|fließende|fliessende|verhandlungssichere|exzellente|ausgezeichnete|hervorragende|gute)\\s+(deutsch|deutschkenntnisse|kenntnisse der deutschen sprache|kenntnisse in deutsch)"
+      - "deutsch(kenntnisse)?\\W+(\\w+\\W+){0,3}(c1|c2)\\b"
+      - "(fluent|excellent|very good|native|proficient|full professional)\\W+(\\w+\\W+){0,3}german"
+      - "german\\W+(\\w+\\W+){0,4}(c1|c2|is required|are required|mandatory|essential)"
+  - flag: "Dutch required"
+    structured_languages: [DUTCH]
+    patterns:
+      - "(fluent|good|excellent|proficien\\w*|command)\\W+(\\w+\\W+){0,3}dutch"
+      - "beheersing van de nederlandse taal"
+  - flag: "Scandinavian language required"
+    structured_languages: [NORWEGIAN, SWEDISH, DANISH]
+    patterns:
+      - "(norwegian|swedish|danish|scandinavian)\\W+(\\w+\\W+){0,4}(is required|are required|mandatory|necessary|must)"
+      - "(fluent|good|excellent|proficien\\w*)\\W+(\\w+\\W+){0,3}(norwegian|swedish|danish|scandinavian)"
+      - "goda kunskaper i svenska|krav om norsk|krav om dansk|norskkunnskaper|beherske norsk"
+      - "(krever|krav|kreves)\\W+(\\w+\\W+){0,5}(norsk|svensk|dansk|skandinavisk)"
+  - flag: "French required"
+    structured_languages: [FRENCH]
+    patterns:
+      - "(fluent|good|excellent|proficien\\w*|command)\\W+(\\w+\\W+){0,3}french"
+      - "maîtrise du français|maitrise du francais|français courant"
+  - flag: "Other local language required"
+    structured_languages: [ITALIAN, SPANISH, PORTUGUESE, FINNISH, POLISH, CZECH]
+    patterns:
+      - "(fluent|good|excellent|proficien\\w*)\\W+(\\w+\\W+){0,3}(italian|spanish|portuguese|finnish|polish|czech)"
+  - flag: "Export-control or security screening mentioned"
+    patterns:
+      - "export control|eksportkontroll|exportkontroll|sikkerhetsloven|security act|dual[- ]use|security clearance|säkerhetsprövning|sanction"
+  - flag: "Self-funded or fees mentioned"
+    patterns:
+      - "self[- ]funded|unfunded|no funding|without funding|tuition fees? (apply|of)"
+
+# Flag ads written in these languages (codes: de nl fr it es sv no/da fi pl pt)
+flag_ad_languages: [de, nl, fr, it, es, sv, no/da, fi, pl, pt]

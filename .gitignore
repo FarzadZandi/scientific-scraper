@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+.venv/
+cache/
+output/
+*.xlsx
+*.sqlite*
+*.zip
+*.zip.tmp
+.env
+/Professors/professors_config.yaml
+/Professors/known_contacts.csv
+/Positions websites/settings.yaml
+/Positions websites/profiles/*
+!/Positions websites/profiles/_template.yaml
+/tests/last_run.txt
+/tests/fixtures/euraxess_search_phd.html
+/tests/fixtures/ba.json
+/PromptD_*.md

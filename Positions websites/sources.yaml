@@ -1,0 +1,1123 @@
+# Registry of PhD-position websites in Europe.
+# One entry per site. The registry workbook and the scraper both read this file.
+#
+#   adapter: how the scraper reads the site
+#     euraxess        EURAXESS list pages (built-in)
+#     jsonld_listing  search/list pages -> job pages with schema.org JobPosting data
+#     sitemap_jsonld  sitemap.xml -> job pages with JobPosting data
+#     rss             RSS/Atom feeds
+#     jobbnorge | jobtech   open job APIs
+#     html_css        list pages read with CSS selectors (see README for the fields)
+#     link_only       not read automatically (robots.txt or terms forbid it, bot protection, or not
+#                     built yet); the workbook gives a ready-made search link instead.
+#                     why_not: the short reason shown in the workbook
+#   search_url: a human search link; {query} is replaced by each search query of the profile
+#   verified: what was checked and when. "Not yet checked" entries are tested by check_sources.bat
+#
+# Country-level EURAXESS, LinkedIn, Indeed and Academic Positions links are added automatically
+# for every country in the registry workbook, so they are not repeated here.
+
+sources:
+
+# ============================================================ Europe-wide and international
+- id: euraxess
+  name: EURAXESS Jobs (European Commission)
+  country: Europe (all)
+  type: Pan-European research job portal
+  url: https://euraxess.ec.europa.eu/jobs/search
+  search_url: "https://euraxess.ec.europa.eu/jobs/search?f%5B0%5D=positions%3Aphp_positions&sort%5Bname%5D=created&sort%5Bdirection%5D=DESC"
+  coverage: All fields, about 1,000 open PhD offers at any time, every EURAXESS country
+  access: >-
+    Not readable by a script: robots.txt disallows every URL with a query string (Disallow: /*?) and
+    every page under /jobs/ (Disallow: /jobs/*), so neither searches nor job pages may be fetched.
+    The reader (adapter: euraxess) is kept in the code in case this changes.
+  adapter: link_only
+  why_not: robots.txt disallows searches and job pages
+  params: {positions: php_positions, max_pages: 110, max_details: 80}
+  notes: Use the search links, or make a free EURAXESS account and save a search to get e-mail alerts.
+  verified: "2026-11-29: robots.txt read in full (blocks /jobs/* and /*?); first live run refused"
+
+- id: academicpositions
+  name: Academic Positions
+  country: Europe (all)
+  type: Pan-European academic job board
+  url: https://academicpositions.com/jobs/position/phd
+  search_url: "https://academicpositions.com/find-jobs?search={query}"
+  coverage: All fields; strong in the Nordics, Benelux, Switzerland and Germany (about 370 PhD ads)
+  access: >-
+    robots.txt allows general user agents, but the site's Cloudflare firewall answers scripts with
+    HTTP 403, so it is read in a browser only. The jsonld_listing settings below work if that changes.
+  adapter: link_only
+  why_not: bot protection refuses scripts (HTTP 403)
+  notes: A free account gives e-mail job alerts for saved searches.
+  params:
+    listing_urls: ["https://academicpositions.com/jobs/position/phd?page={page}"]
+    pages: 14
+    link_regex: '^/ad/[^/]+/\d{4}/[^/]+/\d+$'
+    base_url: https://academicpositions.com
+    max_details: 80
+  verified: "2026-11-29: list cards and JobPosting data checked in a browser; scripts get HTTP 403 (live run)"
+
+- id: jobs_ac_uk
+  name: jobs.ac.uk
+  country: United Kingdom
+  type: National academic job board (also lists Europe and worldwide)
+  url: https://www.jobs.ac.uk
+  search_url: "https://www.jobs.ac.uk/?keywords={query}"
+  coverage: UK universities plus international; PhD studentships section
+  access: sitemap.xml lists every ad; ad pages carry JobPosting data
+  adapter: sitemap_jsonld
+  params:
+    sitemaps: ["https://www.jobs.ac.uk/sitemap.xml"]
+    url_regex: '/job/[A-Z0-9]+/'
+    prefilter_needs_type: true
+    max_details: 80
+    infer_country: true      # the site labels non-UK ads "Europe"; the country is read from employer and text
+  verified: "2026-11-29: sitemap, JobPosting data and robots.txt checked; live run read 62 ads"
+
+- id: findaphd
+  name: FindAPhD
+  country: United Kingdom
+  type: PhD studentship database (UK-based, worldwide)
+  url: https://www.findaphd.com/phds/
+  search_url: "https://www.findaphd.com/phds/?Keywords={query}"
+  coverage: Funded PhD projects worldwide, strongest for the UK and Ireland
+  access: Bot protection blocks automated requests
+  adapter: link_only
+  why_not: bot protection refuses scripts (HTTP 403)
+  verified: "2026-11-29: returns a bot challenge (HTTP 403) to automated browsers"
+
+- id: nature_careers
+  name: Nature Careers
+  country: Europe (all)
+  type: International science job board
+  url: https://www.nature.com/naturecareers/jobs/phd-position
+  search_url: "https://www.nature.com/naturecareers/jobs/phd-position/?keywords={query}"
+  coverage: Mostly natural and life sciences
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: the_unijobs
+  name: Times Higher Education Unijobs
+  country: Europe (all)
+  type: International academic job board
+  url: https://www.timeshighereducation.com/unijobs/listings/europe/
+  search_url: "https://www.timeshighereducation.com/unijobs/listings/?keywords={query}"
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: scholarshipdb
+  name: ScholarshipDb
+  country: Europe (all)
+  type: Aggregator of PhD positions
+  url: https://scholarshipdb.net/
+  search_url: "https://scholarshipdb.net/scholarships/Program-PhD?q={query}"
+  coverage: Re-publishes EURAXESS and university ads
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: eiasm_jobs
+  name: EIASM job vacancies
+  country: Europe (all)
+  type: Management-research network (European Institute for Advanced Studies in Management)
+  url: https://www.eiasm.org/
+  coverage: Management faculty, postdoc and doctoral vacancies
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: aom_careers
+  name: Academy of Management Career Center
+  country: Europe (all)
+  type: Management-specific job board (worldwide)
+  url: https://careers.aom.org/
+  search_url: "https://careers.aom.org/jobs/?keywords={query}"
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: econjobmarket
+  name: EconJobMarket
+  country: Europe (all)
+  type: Economics job market (some predoc and PhD posts)
+  url: https://econjobmarket.org/positions
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: predoc_org
+  name: Predoc.org
+  country: Europe (all)
+  type: Predoctoral research positions in economics and management
+  url: https://predoc.org/opportunities
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: eures
+  name: EURES (European job mobility portal)
+  country: Europe (all)
+  type: Public employment services of all EU/EEA countries
+  url: https://eures.europa.eu/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: linkedin_jobs
+  name: LinkedIn Jobs
+  country: Europe (all)
+  type: General professional network
+  url: https://www.linkedin.com/jobs/
+  search_url: "https://www.linkedin.com/jobs/search/?keywords={query}&f_TPR=r2592000"
+  coverage: Many university and institute ads are cross-posted here
+  access: LinkedIn's User Agreement forbids scraping; use the links or LinkedIn job alerts
+  adapter: link_only
+  why_not: terms of use forbid scraping
+  verified: "Terms of use"
+
+- id: indeed
+  name: Indeed
+  country: Europe (all)
+  type: General job aggregator
+  url: https://www.indeed.com/
+  access: Terms forbid automated access; per-country links are generated
+  adapter: link_only
+  why_not: terms of use forbid scraping
+  verified: "Terms of use"
+
+- id: glassdoor
+  name: Glassdoor
+  country: Europe (all)
+  type: General job board
+  url: https://www.glassdoor.com/
+  search_url: "https://www.glassdoor.com/Job/jobs.htm?sc.keyword={query}"
+  adapter: link_only
+  why_not: terms of use forbid scraping
+  verified: "Terms of use"
+
+- id: jobrxiv
+  name: jobRxiv
+  country: Europe (all)
+  type: Science job board (mostly life sciences)
+  url: https://jobrxiv.org/
+  search_url: "https://jobrxiv.org/?s={query}"
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: academicjobs_com
+  name: AcademicJobs.com
+  country: Europe (all)
+  type: International academic job aggregator
+  url: https://www.academicjobs.com/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+# ============================================================ Germany
+- id: academics_de
+  name: academics.de (ZEIT and Deutscher Hochschulverband)
+  country: Germany
+  type: National academic job board
+  url: https://www.academics.de/stellenanzeigen/position-doktorand/UQ==
+  search_url: "https://www.academics.de/stellenanzeigen?q={query}"
+  coverage: Doctoral (Promotion) and WiMi posts at German universities and institutes
+  access: HTML pages with JobPosting data; robots.txt allows general user agents
+  adapter: jsonld_listing
+  params:
+    listing_urls:
+      - "https://www.academics.de/stellenanzeigen/position-doktorand/UQ=="
+      - "https://www.academics.de/stellenanzeigen/position-wissenschaftlicher-mitarbeiter/VQ=="
+      - "https://www.academics.de/stellenanzeigen?q={query}"
+    link_regex: '^/jobs/[a-z0-9-]+-\d{5,}$'
+    base_url: https://www.academics.de
+    max_details: 80
+  verified: "2026-11-29: category pages, JobPosting data and robots.txt checked"
+
+- id: ba_jobsuche
+  name: Bundesagentur fuer Arbeit, Jobsuche (Agentur fuer Arbeit)
+  country: Germany
+  type: Public employment service
+  url: https://www.arbeitsagentur.de/jobsuche/
+  search_url: "https://www.arbeitsagentur.de/jobsuche/suche?was={query}"
+  coverage: All German job ads incl. many university WiMi and Doktorand posts
+  access: "Manual search: https://www.arbeitsagentur.de/nutzungsbedingungen-jobboerse"
+  adapter: link_only
+  why_not: Jobsuche terms prohibit robots and unauthorized API use
+  verified: "2026-11-29: official Jobsuche terms checked"
+
+- id: daad_phdgermany
+  name: DAAD PhDGermany
+  country: Germany
+  type: National PhD-position database for international applicants
+  url: https://www.daad.de/en/studying-in-germany/phd-studies-research/phdgermany/
+  coverage: Positions aimed at international candidates, working language mostly English
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: leibniz_jobs
+  name: Leibniz Association job portal
+  country: Germany
+  type: Research organisation (ZEW, IfW, DIW, ifo, IWH, RWI and others)
+  url: https://www.leibniz-gemeinschaft.de/karriere/stellenportal
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: maxplanck_jobs
+  name: Max Planck Society job portal
+  country: Germany
+  type: Research organisation (incl. MPI for Innovation and Competition)
+  url: https://www.mpg.de/stellenboerse
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: fraunhofer_jobs
+  name: Fraunhofer job portal
+  country: Germany
+  type: Research organisation (applied research, incl. ISI and FIT)
+  url: https://jobs.fraunhofer.de/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: helmholtz_jobs
+  name: Helmholtz job portal
+  country: Germany
+  type: Research organisation
+  url: https://www.helmholtz.de/karriere/stellenangebote/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: jobvector
+  name: jobvector
+  country: Germany
+  type: Science and engineering job board
+  url: https://www.jobvector.de/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: interamt
+  name: Interamt
+  country: Germany
+  type: Public-sector job portal
+  url: https://interamt.de/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: stepstone_de
+  name: StepStone
+  country: Germany
+  type: General job board
+  url: https://www.stepstone.de/
+  search_url: "https://www.stepstone.de/jobs/{query}"
+  adapter: link_only
+  why_not: terms of use forbid scraping
+  verified: "Terms of use"
+
+- id: xing_jobs
+  name: XING Jobs
+  country: Germany
+  type: General professional network (DACH)
+  url: https://www.xing.com/jobs
+  search_url: "https://www.xing.com/jobs/search?keywords={query}"
+  adapter: link_only
+  why_not: terms of use forbid scraping
+  verified: "Terms of use"
+
+# ============================================================ Austria
+- id: univie_jobs
+  name: University of Vienna job portal
+  country: Austria
+  type: University job portal (praedoc posts)
+  url: https://jobs.univie.ac.at/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: ams_jobs
+  name: AMS alle jobs (Arbeitsmarktservice)
+  country: Austria
+  type: Public employment service
+  url: https://jobs.ams.at/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: karriere_at
+  name: karriere.at
+  country: Austria
+  type: General job board
+  url: https://www.karriere.at/
+  search_url: "https://www.karriere.at/jobs/{query}"
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Switzerland
+- id: myscience_ch
+  name: myScience.ch jobs
+  country: Switzerland
+  type: National research job portal
+  url: https://www.myscience.ch/jobs
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: ethz_jobs
+  name: ETH Zurich open positions
+  country: Switzerland
+  type: University job portal
+  url: https://jobs.ethz.ch/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: unisg_jobs
+  name: University of St.Gallen jobs
+  country: Switzerland
+  type: University job portal (business school)
+  url: https://jobs.unisg.ch/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: uzh_jobs
+  name: University of Zurich jobs
+  country: Switzerland
+  type: University job portal
+  url: https://www.jobs.uzh.ch/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: jobs_ch
+  name: jobs.ch
+  country: Switzerland
+  type: General job board
+  url: https://www.jobs.ch/
+  search_url: "https://www.jobs.ch/en/vacancies/?term={query}"
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Netherlands
+- id: academictransfer
+  name: AcademicTransfer
+  country: Netherlands
+  type: National academic job board (all Dutch universities and institutes)
+  url: https://www.academictransfer.com/en/jobs/
+  search_url: "https://www.academictransfer.com/en/jobs/?q={query}"
+  coverage: Nearly every Dutch research position is published here first
+  access: Server-rendered search pages; the JSON API needs a private token, so it is not used
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.academictransfer.com/en/jobs/?q={query}"]
+    link_regex: '^/en/jobs/\d+/'
+    base_url: https://www.academictransfer.com
+    max_details: 60
+  verified: "2026-11-29: search page links checked; job pages use JSON-LD WebPage/mainEntity"
+
+- id: nationalevacaturebank
+  name: Nationale Vacaturebank
+  country: Netherlands
+  type: General job board
+  url: https://www.nationalevacaturebank.nl/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Belgium
+- id: kuleuven_jobs
+  name: KU Leuven jobsite
+  country: Belgium
+  type: University job portal
+  url: https://www.kuleuven.be/personeel/jobsite/en
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: ugent_jobs
+  name: Ghent University vacancies
+  country: Belgium
+  type: University job portal
+  url: https://www.ugent.be/en/work/jobs
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: vdab
+  name: VDAB
+  country: Belgium
+  type: Public employment service (Flanders)
+  url: https://www.vdab.be/vindeenjob
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: jobat
+  name: Jobat
+  country: Belgium
+  type: General job board
+  url: https://www.jobat.be/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Luxembourg
+- id: unilu_jobs
+  name: University of Luxembourg recruitment
+  country: Luxembourg
+  type: University job portal (doctoral researcher posts)
+  url: https://recruitment.uni.lu/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: liser_jobs
+  name: LISER (Luxembourg Institute of Socio-Economic Research)
+  country: Luxembourg
+  type: Research institute
+  url: https://www.liser.lu/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: list_jobs
+  name: LIST (Luxembourg Institute of Science and Technology) jobs
+  country: Luxembourg
+  type: Research institute
+  url: https://www.list.lu/en/jobs/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Denmark
+- id: ku_phd
+  name: University of Copenhagen PhD positions
+  country: Denmark
+  type: University job portal
+  url: https://employment.ku.dk/phd/
+  search_url: "https://jobnet.dk/find-job?searchString=ku"
+  coverage: All PhD vacancies at the University of Copenhagen
+  access: The page no longer lists vacancies; it sends readers to Jobnet.dk. The job agent sends e-mail alerts.
+  adapter: link_only
+  why_not: no vacancy list on the page any more
+  verified: "2026-11-29: page checked in a browser; the old ?get_rss=1 address returns the plain page"
+
+- id: jobindex_research
+  name: Jobindex (research and teaching category)
+  country: Denmark
+  type: General job board with a research section
+  url: https://www.jobindex.dk/jobsoegning/undervisning/forskning
+  search_url: "https://www.jobindex.dk/jobsoegning/undervisning/forskning?q={query}"
+  coverage: Most Danish university PhD ads (AU, SDU, AAU, DTU, CBS, KU)
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: cbs_jobs
+  name: Copenhagen Business School vacancies
+  country: Denmark
+  type: University job portal (business school)
+  url: https://www.cbs.dk/en/about-cbs/jobs
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: au_jobs
+  name: Aarhus University vacant positions
+  country: Denmark
+  type: University job portal
+  url: https://international.au.dk/about/profile/vacant-positions
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: dtu_jobs
+  name: DTU vacant positions
+  country: Denmark
+  type: University job portal (incl. DTU Entrepreneurship)
+  url: https://www.dtu.dk/english/about/job-and-career/vacant-positions
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: jobnet
+  name: Jobnet
+  country: Denmark
+  type: Public employment service
+  url: https://job.jobnet.dk/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Sweden
+- id: jobtech_platsbanken
+  name: Arbetsformedlingen Platsbanken (JobTech API)
+  country: Sweden
+  type: Public employment service
+  url: https://arbetsformedlingen.se/platsbanken/
+  search_url: "https://arbetsformedlingen.se/platsbanken/annonser?q={query}"
+  coverage: All Swedish ads incl. doctoral posts from ReachMee universities (Gothenburg, Linkoping)
+  access: Open JobTech JobSearch API (CC0), no key needed
+  adapter: jobtech
+  params:
+    queries: [doktorand, "doktorand företagsekonomi", "doktorand entreprenörskap", "doktorand innovation",
+              "doktorand industriell ekonomi", "doktorand nationalekonomi", "PhD student", "doctoral student"]
+  verified: "2026-11-29: API response checked"
+
+- id: varbi_universities
+  name: Swedish universities on Varbi (RSS)
+  country: Sweden
+  type: University job portals (Varbi recruitment system)
+  url: https://lu.varbi.com/en/
+  coverage: All vacancies of each listed employer, incl. doctoral student posts
+  access: RSS feed per employer; robots.txt allows general user agents
+  adapter: rss
+  params:
+    feed_template: "https://{sub}.varbi.com/en/what:rssfeed/"
+    subdomains:
+      lu: Lund University
+      su: Stockholm University
+      uu: Uppsala University
+      umu: Umea University
+      kau: Karlstad University
+      kth: KTH Royal Institute of Technology
+      ki: Karolinska Institutet
+      miun: Mid Sweden University
+      ltu: Lulea University of Technology
+      hh: Halmstad University
+      ju: Jonkoping University
+      hkr: Kristianstad University
+      hv: University West
+  notes: >-
+    SLU, Malmo, Orebro, Linnaeus, Malardalen, Skovde, Boras, Gavle, BTH, Dalarna and Sodertorn are not
+    on Varbi (their addresses answer 404); their ads reach Platsbanken, which the JobTech reader covers.
+  verified: "2026-11-29: all 13 feeds answer; the Lulea and Jonkoping feeds were empty that day"
+
+# ============================================================ Norway
+- id: jobbnorge
+  name: Jobbnorge
+  country: Norway
+  type: National job board for universities, research institutes and the public sector
+  url: https://www.jobbnorge.no/search
+  coverage: Nearly all Norwegian PhD (stipendiat) posts (UiO, NTNU, UiB, UiT, NHH, BI, UiS, UiA, Nord)
+  access: Public API publicapi.jobbnorge.no/v1/jobs (all current ads in one list)
+  adapter: jobbnorge
+  verified: "2026-11-29: API response checked (1,147 ads, 119 PhD)"
+
+- id: nav_arbeidsplassen
+  name: NAV arbeidsplassen
+  country: Norway
+  type: Public employment service
+  url: https://arbeidsplassen.nav.no/stillinger
+  search_url: "https://arbeidsplassen.nav.no/stillinger?q={query}"
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: finn_jobb
+  name: FINN jobb
+  country: Norway
+  type: General job board
+  url: https://www.finn.no/job/
+  search_url: "https://www.finn.no/job/fulltime/search.html?q={query}"
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+# ============================================================ Finland
+- id: helsinki_jobs
+  name: University of Helsinki jobs
+  country: Finland
+  type: University job portal (doctoral researcher posts)
+  url: https://jobs.helsinki.fi/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: aalto_jobs
+  name: Aalto University open positions
+  country: Finland
+  type: University job portal
+  url: https://www.aalto.fi/en/open-positions
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: tyomarkkinatori
+  name: Tyomarkkinatori (Job Market Finland)
+  country: Finland
+  type: Public employment service (has a job-posting search API)
+  url: https://tyomarkkinatori.fi/en
+  adapter: link_only
+  verified: "2026-11-29: API documentation seen in web search; adapter not built yet"
+
+- id: duunitori
+  name: Duunitori
+  country: Finland
+  type: General job board
+  url: https://duunitori.fi/
+  search_url: "https://duunitori.fi/tyopaikat?haku={query}"
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Iceland
+- id: starfatorg
+  name: Starfatorg (public-sector jobs)
+  country: Iceland
+  type: Public-sector job portal (incl. University of Iceland)
+  url: https://island.is/starfatorg
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: alfred_is
+  name: Alfred.is
+  country: Iceland
+  type: General job board
+  url: https://alfred.is/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ United Kingdom (see also jobs.ac.uk, FindAPhD)
+- id: guardian_jobs
+  name: Guardian Jobs (higher education)
+  country: United Kingdom
+  type: General job board with a higher-education section
+  url: https://jobs.theguardian.com/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: prospects
+  name: Prospects (postgraduate study)
+  country: United Kingdom
+  type: Graduate careers portal
+  url: https://www.prospects.ac.uk/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Ireland
+- id: euraxess_ie
+  name: EURAXESS Ireland
+  country: Ireland
+  type: National EURAXESS portal
+  url: https://www.euraxess.ie/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: research_ireland
+  name: Research Ireland (postgraduate scholarships)
+  country: Ireland
+  type: National funder (Government of Ireland Postgraduate Scholarships)
+  url: https://www.researchireland.ie/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: publicjobs_ie
+  name: publicjobs.ie
+  country: Ireland
+  type: Public-service job portal
+  url: https://www.publicjobs.ie/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: irishjobs
+  name: IrishJobs.ie
+  country: Ireland
+  type: General job board
+  url: https://www.irishjobs.ie/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ France
+- id: doctorat_gouv
+  name: doctorat.gouv.fr (national doctoral platform)
+  country: France
+  type: National platform for thesis offers (beta since Feb 2026)
+  url: https://www.doctorat.gouv.fr/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search (launched 9 Feb 2026)"
+
+- id: abg
+  name: ABG (Association Bernard Gregory)
+  country: France
+  type: Doctoral and postdoctoral job board
+  url: https://www.abg.asso.fr/en/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: adum
+  name: ADUM (doctoral school platform, thesis offers)
+  country: France
+  type: Thesis offers posted by doctoral schools
+  url: https://adum.fr/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: cnrs_emploi
+  name: CNRS jobs portal
+  country: France
+  type: Research organisation
+  url: https://emploi.cnrs.fr/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: apec
+  name: Apec
+  country: France
+  type: Job board for graduates and managers
+  url: https://www.apec.fr/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Italy
+- id: bandi_mur
+  name: MUR national database of PhD calls (bandi.mur.gov.it)
+  country: Italy
+  type: National database of PhD admission calls
+  url: https://bandi.mur.gov.it/
+  coverage: Calls of every university for each PhD cycle (main intake in spring and summer)
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: inpa
+  name: inPA (public recruitment portal)
+  country: Italy
+  type: Public-sector recruitment portal (incl. research grants and RTD posts)
+  url: https://www.inpa.gov.it/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Spain
+- id: euraxess_es
+  name: EURAXESS Spain
+  country: Spain
+  type: National EURAXESS portal
+  url: https://www.euraxess.es/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: madrimasd
+  name: madri+d R&D job portal
+  country: Spain
+  type: Regional research job portal (Madrid)
+  url: https://www.madrimasd.org/empleo-idi
+  adapter: link_only
+  verified: "2026-11-29: listed by Universidad Complutense"
+
+- id: aei_fpi
+  name: Agencia Estatal de Investigacion (FPI predoctoral contracts)
+  country: Spain
+  type: National predoctoral contract calls
+  url: https://www.aei.gob.es/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: infojobs
+  name: InfoJobs
+  country: Spain
+  type: General job board
+  url: https://www.infojobs.net/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Portugal
+- id: euraxess_pt
+  name: EURAXESS Portugal (replaced ERACareers in 2021)
+  country: Portugal
+  type: National research job portal, run by FCT
+  url: https://www.euraxess.pt/
+  adapter: link_only
+  verified: "2026-11-29: FCT notice on the ERACareers replacement seen"
+
+- id: fct
+  name: FCT (PhD studentship calls)
+  country: Portugal
+  type: National funder
+  url: https://www.fct.pt/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: net_empregos
+  name: Net-Empregos
+  country: Portugal
+  type: General job board
+  url: https://www.net-empregos.com/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Poland
+- id: euraxess_pl
+  name: EURAXESS Poland
+  country: Poland
+  type: National EURAXESS portal
+  url: https://www.euraxess.pl/poland/jobs-funding
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: researchinpoland
+  name: Research in Poland job portal list
+  country: Poland
+  type: National overview of academic job portals
+  url: https://researchinpoland.org/portal/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: ncn
+  name: NCN (National Science Centre) project job offers
+  country: Poland
+  type: National funder; PhD stipends in funded projects
+  url: https://www.ncn.gov.pl/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: pracuj
+  name: Pracuj.pl
+  country: Poland
+  type: General job board
+  url: https://www.pracuj.pl/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Central and Eastern Europe
+- id: jobs_cz
+  name: Jobs.cz
+  country: Czechia
+  type: General job board
+  url: https://www.jobs.cz/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: profesia_sk
+  name: Profesia.sk
+  country: Slovakia
+  type: General job board
+  url: https://www.profesia.sk/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: doktori_hu
+  name: Doktori.hu (National Doctoral Council)
+  country: Hungary
+  type: National database of doctoral schools
+  url: https://doktori.hu/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: profession_hu
+  name: Profession.hu
+  country: Hungary
+  type: General job board
+  url: https://www.profession.hu/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: mojedelo
+  name: MojeDelo
+  country: Slovenia
+  type: General job board
+  url: https://www.mojedelo.com/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: mojposao
+  name: MojPosao
+  country: Croatia
+  type: General job board
+  url: https://www.moj-posao.net/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: ut_phd_calls
+  name: University of Tartu PhD open calls
+  country: Estonia
+  type: University (junior research fellow PhD places)
+  url: https://ut.ee/en/content/phd-open-calls
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: dreamapply_ee
+  name: Estonia DreamApply (PhD junior research fellow places)
+  country: Estonia
+  type: National admission system
+  url: https://estonia.dreamapply.com/
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: ebs_research
+  name: Estonian Business School research positions
+  country: Estonia
+  type: Business school (junior research fellow / doctoral posts)
+  url: https://www.ebs.ee/en/university/doctoral-studies/research-positions
+  adapter: link_only
+  verified: "2026-11-29: seen in web search"
+
+- id: cv_ee
+  name: CV.ee
+  country: Estonia
+  type: General job board
+  url: https://www.cv.ee/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: cv_lv
+  name: CV.lv
+  country: Latvia
+  type: General job board
+  url: https://www.cv.lv/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: cvbankas
+  name: CVbankas.lt
+  country: Lithuania
+  type: General job board
+  url: https://www.cvbankas.lt/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: ejobs_ro
+  name: eJobs.ro
+  country: Romania
+  type: General job board
+  url: https://www.ejobs.ro/
+  notes: Romanian public universities froze most hiring competitions in 2026 (EduPedu)
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: jobs_bg
+  name: Jobs.bg
+  country: Bulgaria
+  type: General job board
+  url: https://www.jobs.bg/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: elidek
+  name: HFRI / ELIDEK (doctoral fellowships)
+  country: Greece
+  type: National funder
+  url: https://www.elidek.gr/en/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: kariera_gr
+  name: Kariera.gr
+  country: Greece
+  type: General job board
+  url: https://www.kariera.gr/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: ergodotisi
+  name: Ergodotisi
+  country: Cyprus
+  type: General job board
+  url: https://www.ergodotisi.com/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: um_vacancies
+  name: University of Malta vacancies
+  country: Malta
+  type: University job portal
+  url: https://www.um.edu.mt/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: jobsplus_mt
+  name: Jobsplus
+  country: Malta
+  type: Public employment service
+  url: https://jobsplus.gov.mt/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: uni_li_jobs
+  name: University of Liechtenstein jobs
+  country: Liechtenstein
+  type: University (entrepreneurship institute, doctoral posts)
+  url: https://www.uni.li/en/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ South-East Europe, Ukraine, Moldova, Turkiye
+- id: infostud
+  name: Infostud Poslovi
+  country: Serbia
+  type: General job board
+  url: https://poslovi.infostud.com/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: mojposao_ba
+  name: MojPosao.ba
+  country: Bosnia and Herzegovina
+  type: General job board
+  url: https://www.mojposao.ba/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: zzzcg
+  name: Employment Agency of Montenegro
+  country: Montenegro
+  type: Public employment service
+  url: https://www.zzzcg.me/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: vrabotuvanje
+  name: Vrabotuvanje.com.mk
+  country: North Macedonia
+  type: General job board
+  url: https://www.vrabotuvanje.com.mk/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: duapune
+  name: Duapune
+  country: Albania
+  type: General job board
+  url: https://www.duapune.com/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: kosovajob
+  name: KosovaJob
+  country: Kosovo
+  type: General job board
+  url: https://kosovajob.com/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: work_ua
+  name: Work.ua
+  country: Ukraine
+  type: General job board
+  url: https://www.work.ua/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: robota_ua
+  name: Robota.ua
+  country: Ukraine
+  type: General job board
+  url: https://robota.ua/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: rabota_md
+  name: Rabota.md
+  country: Moldova
+  type: General job board
+  url: https://www.rabota.md/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: ilan_gov_tr
+  name: ilan.gov.tr (official job ads incl. academic posts)
+  country: Turkiye
+  type: Official public announcements portal
+  url: https://www.ilan.gov.tr/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: kariyer_net
+  name: Kariyer.net
+  country: Turkiye
+  type: General job board
+  url: https://www.kariyer.net/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: jobs_ge
+  name: Jobs.ge
+  country: Georgia
+  type: General job board
+  url: https://jobs.ge/
+  adapter: link_only
+  verified: "Not yet checked"
+
+# ============================================================ Microstates
+- id: uda_ad
+  name: University of Andorra
+  country: Andorra
+  type: University
+  url: https://www.uda.ad/
+  adapter: link_only
+  verified: "Not yet checked"
+
+- id: unirsm_sm
+  name: University of the Republic of San Marino
+  country: San Marino
+  type: University
+  url: https://www.unirsm.sm/
+  adapter: link_only
+  verified: "Not yet checked"
