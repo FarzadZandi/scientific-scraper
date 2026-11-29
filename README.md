@@ -6,21 +6,15 @@ Two Windows tools for finding researchers and PhD positions in the field you cho
 
 1. Download and extract the ZIP. Install [Python for Windows](https://www.python.org/downloads/windows/)
    if needed (3.10 or newer). Microsoft Store Python also works.
-2. Double-click `Setup.bat`. It installs the Python packages and asks for your research field
-   and comma-separated keywords. Include translations where useful, such as “medieval history,
-   Mittelalter, Medieval Studies.” Press Enter at the country prompt to use the Europe list for
-   professors. Setup keeps existing settings if run again.
-3. For positions, double-click `Positions websites\run_positions.bat`. For professors, if you
-   skipped topic IDs during setup, double-click `Professors\find_topics.bat` and search your
-   field. Add the matching IDs under `topics` in `Professors\professors_config.yaml`, for
-   example `topics: [T12345]` with the actual IDs you selected. Then run a professor batch file.
-4. For a broad professor run, get a key at [OpenAlex settings](https://openalex.org/settings/api)
-   and paste it into `openalex_api_key` in your local professor config.
+2. Double-click `Setup.bat`. It installs the packages when needed and opens the Windows app.
+3. In **Professors**, search for your field, select topics from the results, and choose **Add selected topics**.
+   Choose countries and try **Quick run**. You can add an OpenAlex key in the app for a larger search.
+4. In **PhD positions**, enter your field name and keywords, then choose **Find PhD positions**.
+   Include translations where useful, such as “medieval history, Mittelalter, Medieval Studies.”
+5. Choose **Open workbook** when the run finishes. Use **Activity log** to see its progress.
 
-The example YAML files document additional settings. To change field keywords later, edit
-`fit_terms` in the professor config and `keywords` and `search_queries` in the position profile.
-New installs keep European vacancies. Change `country_scope` to `all` in position settings for
-worldwide results.
+The app loads previous settings and saves your choices locally. The example YAML files document
+advanced settings. New installs keep European vacancies by default.
 
 ## 1. Professors
 

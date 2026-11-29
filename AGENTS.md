@@ -62,7 +62,8 @@ the public templates. The original owner's profile, if present, stays local.
 
 ```
 Scientific Scraper/
-  Setup.bat                   installs dependencies and creates local field settings
+  Setup.bat                   installs dependencies and opens the Windows app
+  scraper_app/                desktop forms, local settings and run progress
   build_zip.bat               rebuilds the handoff ZIP from the current Git commit
   README.md                   for the owner: what each .bat does
   HANDOFF.md                  design, verified facts per source, open items

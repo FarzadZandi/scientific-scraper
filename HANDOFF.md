@@ -7,6 +7,8 @@ repository. No other context is required.
 
 ```
 Scientific Scraper/
+  Setup.bat                   installs dependencies and opens the Windows app
+  scraper_app/                Tkinter interface, local YAML settings, topic search, subprocess progress
   requirements.txt            requests, openpyxl, PyYAML, beautifulsoup4, feedparser, python-dateutil
   _tools/ensure_env.bat       creates %USERPROFILE%\.scientific_scraper\venv once, installs requirements
                               (not AppData: Microsoft Store Python redirects AppData writes)

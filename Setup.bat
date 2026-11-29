@@ -4,9 +4,19 @@ cd /d "%~dp0"
 set "PYTHONUTF8=1"
 call "%~dp0_tools\ensure_env.bat"
 if errorlevel 1 goto failed
+if "%~1"=="" goto open_app
 "%VENV_PY%" "%~dp0_tools\setup_project.py" %*
 if errorlevel 1 goto failed
 if /i not "%~1"=="--non-interactive" pause
+exit /b 0
+:open_app
+"%VENV_PY%" -c "import tkinter" >nul 2>nul
+if errorlevel 1 (
+    echo This Python install does not include Tk support. Install Python with Tcl/Tk and run Setup.bat again.
+    goto failed
+)
+start "" "%VENV_DIR%\Scripts\pythonw.exe" -m scraper_app
+if errorlevel 1 goto failed
 exit /b 0
 :failed
 echo Setup did not finish. Read the message above and run Setup.bat again.
