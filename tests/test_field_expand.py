@@ -20,19 +20,24 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 OA = json.loads((FIX / "field_openalex.json").read_text(encoding="utf-8"))
 WD = json.loads((FIX / "field_wikidata.json").read_text(encoding="utf-8"))
 A_KEYWORDS = ["entrepreneurship", "family business", "innovation management", "strategy"]
-A_CORE = {"T10058", "T13276", "T11903", "T10003", "T11843", "T10910", "T14000", "T13151"}
+A_ANCHOR = {"T10058", "T13276", "T11903", "T10003", "T11843", "T10910", "T14000"}
+A_CORE = A_ANCHOR | {"T13151"}                       # T13151 comes from the broad keyword "strategy"
 A_ADJACENT = ["T10344", "T12751", "T10019", "T10856"]
+A_SUBFIELD = ["T12345"]
+B_CORE = {"T10595", "T12999", "T14021", "T12076", "T14451", "T13739"}
 QUIET = lambda _msg: None  # noqa: E731
 
 
 def topic_obj(tid):
     t = OA["topics"][tid]
+    siblings = [{"id": f"https://openalex.org/{o}", "display_name": v["name"]} for o, v in OA["topics"].items()
+                if v["subfield"][0] == t["subfield"][0] and o != tid]
     return {"id": f"https://openalex.org/{tid}", "display_name": t["name"], "works_count": t["size"] * 3,
             "subfield": {"id": f"https://openalex.org/subfields/{t['subfield'][0]}", "display_name": t["subfield"][1]},
             "field": {"id": f"https://openalex.org/fields/{t['field'][0]}", "display_name": t["field"][1]},
             "keywords": [{"id": "https://openalex.org/keywords/" + n.lower().replace(" ", "-"), "display_name": n,
                           "score": s} for n, s in t.get("keywords", [])],
-            "legacy_keywords": t.get("legacy", [])}
+            "legacy_keywords": t.get("legacy", []), "siblings": siblings}
 
 
 def author_obj(aid):
@@ -62,6 +67,8 @@ class FakeHttp:
         self.stats["requests"] += 1
         if url.startswith("https://www.wikidata.org"):
             return self.wikidata(p)
+        if url.startswith("https://query.wikidata.org"):
+            return self.sparql(p, headers)
         assert ("api_key" in p) == self.key, p
         self.stats["openalex_cost_usd"] += 0.001 if any(k.startswith("search") for k in p) else 0.0001
         path = urlsplit(url).path
@@ -123,6 +130,18 @@ class FakeHttp:
             "aliases": {lang: [{"language": lang, "value": v} for v in vs]
                         for lang, vs in e.get("aliases", {}).items() if lang in langs}}}}
 
+    @staticmethod
+    def sparql(p, headers):
+        assert p["format"] == "json" and "PREFIX wdt:" in p["query"] and "sparql-results" in (headers or {}).get("Accept", "")
+        rows = []
+        for q in re.findall(r"wd:(Q\d+)", p["query"]):
+            for prop, classes in WD["classes"].get(q, {}).items():
+                for c in classes:
+                    rows.append({"item": {"value": f"http://www.wikidata.org/entity/{q}"},
+                                 "p": {"value": f"http://www.wikidata.org/prop/direct/{prop}"},
+                                 "class": {"value": f"http://www.wikidata.org/entity/{c}"}})
+        return {"results": {"bindings": rows}}
+
 
 class FakeResponse:
     def __init__(self, data, cost):
@@ -146,13 +165,16 @@ class FakeSession:
         if "per-page" in params:
             params["per-page"] = int(params["per-page"])
         before = self.fake.stats["openalex_cost_usd"]
-        data = self.fake.get_json(f"{parts.scheme}://{parts.netloc}{parts.path}", params=params)
+        data = self.fake.get_json(f"{parts.scheme}://{parts.netloc}{parts.path}", params=params, headers=headers)
         return FakeResponse(data, self.fake.stats["openalex_cost_usd"] - before)
 
 
 CONFIG = """# My settings (this comment stays)
 openalex_api_key: '{key}'
 contact_email: ''
+search_api:
+  provider: serper
+  api_key: secret-search-key
 topics:
   Entrepreneurship:
     T10058: Entrepreneurship Studies and Influences
@@ -190,39 +212,58 @@ def test_management_field():
         res = fe.expand(cfg, A_KEYWORDS, http, log=QUIET)
         core = {c["id"]: c for c in res["core"]}
         assert set(core) == A_CORE, sorted(core)
-        assert core["T10058"]["weight"] == 1.0 and core["T13151"]["weight"] == 1.0 and core["T11843"]["weight"] == 1.0
-        assert all(0.5 <= c["weight"] <= 1.0 for c in core.values())
+        assert {t for t, c in core.items() if c["anchor"]} == A_ANCHOR
+        assert core["T10058"]["weight"] == 1.0 and core["T11843"]["weight"] == 1.0 and core["T10003"]["weight"] == 1.0
+        assert all(0.75 <= c["weight"] <= 1.0 for c in core.values() if c["anchor"])
         assert core["T10058"]["found_by"] == A_KEYWORDS and core["T11843"]["group"] == "family business"
         assert "name matches" in core["T14000"]["why"]
+        # the broad keyword adds a topic only inside the subfields of the other keywords, at weight 0.6
+        assert core["T13151"]["weight"] == 0.6 and core["T13151"]["group"] == "strategy"
+        assert "broad keyword" in core["T13151"]["why"] and "inside the subfields" in core["T13151"]["why"]
+        assert res["core_info"]["broad"] == ["strategy"] and res["core_info"]["context_subfields"] == ["1405", "1408", "2003"]
+        assert any('"strategy" is too broad' in n and "added 1 topic" in n for n in res["notes"])
         dropped = {r["id"]: r["why"] for r in res["core_rows"] if r["status"] == "drop"}
-        assert "usual rate" in dropped["T20001"] and "usual rate" in dropped["T20004"]       # big general topics
-        assert "broad keyword" in dropped["T20002"] and "broad keyword" in dropped["T20003"]  # strategy, other fields
+        assert "usual rate" in dropped["T20004"]                                     # a big general topic
+        for t in ("T20001", "T20002", "T20003"):                                       # strategy outside the subfields
+            assert "broad keyword" in dropped[t] and "outside the subfields" in dropped[t], dropped[t]
         assert "only 0.1%" in dropped["T14001"]
-        assert res["core_info"]["broad"] == ["strategy"] and res["core_info"]["context_fields"] == ["14"]
         # adjacent: shared by enough top authors and in a related subfield
         assert [a["id"] for a in res["adjacent"]] == A_ADJACENT
-        assert res["adjacent"][0]["weight"] == 0.5 and all(0.1 <= a["weight"] <= 0.5 for a in res["adjacent"])
+        assert res["adjacent"][0]["weight"] == 0.75 and all(0.5 <= a["weight"] <= 0.75 for a in res["adjacent"])
         rows = {r["id"]: r for r in res["adjacent_rows"]}
         assert rows["T11675"]["status"] == "drop" and "not related" in rows["T11675"]["why"]
         assert rows["T10970"]["status"] == "drop" and "not related" in rows["T10970"]["why"]
         assert rows["T12345"]["status"] == "drop" and "needs 3" in rows["T12345"]["why"]
         assert "also holds core topics" in rows["T10019"]["why"] and "core weight" in rows["T10344"]["why"]
-        # journals: management keeps the core-journal filter; the author pool follows it
+        # subfield topics: same subfield as several core topics, listed by 2 top authors, keywords 2x as often
+        assert [s["id"] for s in res["subfield"]] == A_SUBFIELD and res["subfield"][0]["weight"] == 0.5
+        assert "holds 3 core topics" in res["subfield"][0]["why"]
+        srows = {r["id"]: r for r in res["subfield_rows"]}
+        assert srows["T30001"]["status"] == "drop" and "rarely appear" in srows["T30001"]["why"]
+        assert srows["T99001"]["status"] == "drop" and "only 0 of the 10" in srows["T99001"]["why"]
+        # every kept topic weighs at least 0.5
+        assert min(fe.tier_weights(res).values()) >= 0.5
+        # journals: management keeps the core-journal filter; the author pool follows it and uses the anchor only
         assert res["journals"]["recommend"] is True and abs(res["journals"]["share"] - 0.45) < 0.01
         assert http.pool_calls and all(c for _ids, c in http.pool_calls)
+        assert not any("T13151" in ids for ids, _c in http.pool_calls)
         assert core["T10058"]["works"] == 20000 and abs(core["T10058"]["core_share"] - 0.45) < 0.001
-        # every usual-size page was read with the key (cursor paging)
+        assert core["T13151"]["works"] == 30000                                       # counted for the workbook
         cursors = [p.get("cursor") for _u, p in http.calls if "cursor" in p]
         assert cursors == ["*", "page2"]
-        # translations: the song and the film are skipped
+        # translations: songs, films, a company and software are skipped; the class check decides
         tr = {t["keyword"]: t for t in res["translations"]}
         assert tr["family business"]["qid"] == "Q90000002" and tr["family business"]["status"] == "check"
         song, film = tr["family business"]["candidates"][:2]
         assert song["verdict"] == "rejected" and "song" in song["reason"] and "film" in film["reason"]
         assert tr["family business"]["labels"]["de"] == ["Familienunternehmen"]
+        st = {c["qid"]: c for c in tr["strategy"]["candidates"]}
+        assert tr["strategy"]["qid"] == "Q185451"
+        assert "company" in st["Q1192211"]["reason"] and st["Q90000003"]["verdict"] == "rejected"
+        assert "software" in st["Q90000003"]["reason"] and "subclass" in st["Q185451"]["classes"]
         assert tr["entrepreneurship"]["labels"]["de"] == ["Unternehmertum", "Entrepreneurship"]
         assert "en" not in tr["entrepreneurship"]["labels"]
-        assert tr["innovation management"]["qid"] == "" and "no Wikidata item" in tr["innovation management"]["note"]
+        assert tr["innovation management"]["qid"] == "" and "no translation" in tr["innovation management"]["note"]
         # related keywords: from the core topics, attributed to the keyword that found the topic
         rel = {r["term"]: r for r in res["related_keywords"]}
         assert rel["Socioemotional Wealth"]["theme"] == "family business"
@@ -238,15 +279,20 @@ def test_management_field():
         ws = book["Topics"]
         rows = list(ws.iter_rows(min_row=2, values_only=True))
         tiers = [r[0] for r in rows]
-        assert tiers[:8] == ["core"] * 8 and tiers[8:12] == ["adjacent"] * 4
+        assert tiers[:8] == ["core"] * 8 and tiers[8:12] == ["adjacent"] * 4 and tiers[12] == "subfield"
         assert ("only in your config", "T12225") in {(r[0], r[2]) for r in rows}
         assert "not kept" in tiers and ws.cell(row=2, column=3).hyperlink.target.startswith("https://openalex.org/T")
         assert {r[2]: r[13] for r in rows}["T10058"] == "Yes"
         trans = [r for r in book["Translations"].iter_rows(min_row=2, values_only=True) if r[3]]
         assert trans and all(r[5] == "check" for r in trans)
         assert ("family business", "German", "de", "Familienunternehmen") in {r[:4] for r in trans}
-        assert any(r[8] == "Yes" and r[2] == "Q90000002" for r in book["Wikidata choices"].iter_rows(values_only=True))
+        used = [r for r in book["Wikidata choices"].iter_rows(min_row=2, values_only=True) if r[9] == "Yes"]
+        assert {r[2] for r in used} == {"Q3908516", "Q90000002", "Q185451"}
         assert "core_journals_only: true" in [r[1] for r in book["Journals"].iter_rows(values_only=True)]
+        searches = list(book["Keyword searches"].iter_rows(min_row=2, values_only=True))
+        assert any(r[0] == "strategy" and r[3] == "yes, too broad" for r in searches)
+        readme = {r[0]: r[1] for r in book["Read me"].iter_rows(min_row=2, values_only=True)}
+        assert "too broad" in readme["Notes"] and "at least 0.5" in readme["Weights"]
         book.close()
 
 
@@ -256,20 +302,24 @@ def test_medieval_history():
         http = FakeHttp()
         res = fe.expand(cfg, ["medieval history"], http, log=QUIET)
         core = {c["id"]: c for c in res["core"]}
-        assert set(core) == {"T10595", "T12999", "T14021", "T12076", "T13739"}, sorted(core)
+        assert set(core) == B_CORE, sorted(core)
         assert core["T10595"]["weight"] == 1.0 and "name matches" in core["T13739"]["why"]
         dropped = {r["id"]: r["why"] for r in res["core_rows"] if r["status"] == "drop"}
-        assert "only 1.2%" in dropped["T14451"] and "usual rate" in dropped["T99002"]
-        assert res["core_info"]["broad"] == []
-        assert [a["id"] for a in res["adjacent"]] == ["T14451", "T12886"]
+        assert "usual rate" in dropped["T99002"]
+        assert res["core_info"]["broad"] == [] and not any("too broad" in n for n in res["notes"])
+        assert [a["id"] for a in res["adjacent"]] == ["T12886"]
         rows = {r["id"]: r for r in res["adjacent_rows"]}
         assert rows["T10605"]["status"] == "drop" and "not related" in rows["T10605"]["why"]
+        # the History subfield holds all six core topics: its other topics come in when authors and keywords agree
+        assert [s["id"] for s in res["subfield"]] == ["T30002"]
+        srows = {r["id"]: r for r in res["subfield_rows"]}
+        assert "rarely appear" in srows["T30003"]["why"]                       # Australian history: no keyword there
         # history: most work is outside core journals, so the filter should go
         assert res["journals"]["recommend"] is False and res["journals"]["share"] < 0.05
         assert http.pool_calls and not any(c for _ids, c in http.pool_calls)
         tr = res["translations"][0]
         assert tr["qid"] == "Q27992545" and tr["labels"]["de"] == ["Mittlere Geschichte"]
-        assert tr["labels"]["pl"] == ["historia średniowiecza"]
+        assert tr["labels"]["pl"] == ["historia średniowiecza"] and "academic discipline" in tr["note"]
 
 
 def test_without_key():
@@ -295,31 +345,42 @@ def test_write_config_and_keep():
         books = list(out.glob("Field_*_entrepreneurship-family-business-innovation-mana*.xlsx"))
         assert len(books) == 1 and books[0].with_suffix(".json").exists()
         data = json.loads(books[0].with_suffix(".json").read_text(encoding="utf-8"))
-        assert data["keywords"] == A_KEYWORDS and len(data["core"]) == 8
-        # --write: topics, weights, fit terms, journals and a record; a backup; other lines unchanged
+        assert data["keywords"] == A_KEYWORDS and len(data["core"]) == 8 and len(data["subfield"]) == 1
+        # --write: topics, weights, fit terms, journals and a record; a backup without keys; other lines unchanged
         assert fe.main(args + ["--write"], http=FakeHttp()) == 0
         backups = list(out.glob("professors_config_*.yaml.bak"))
-        assert len(backups) == 1 and backups[0].read_bytes() == original
+        assert len(backups) == 1
+        backup = backups[0].read_bytes().decode("utf-8")
+        assert "fake-key" not in backup and "secret-search-key" not in backup
+        assert "openalex_api_key: ''" in backup and "  api_key: ''" in backup
+        assert backup.replace("\r\n", "\n").replace("openalex_api_key: ''", "openalex_api_key: 'fake-key'").replace(
+            "  api_key: ''", "  api_key: secret-search-key") == original.decode("utf-8").replace("\r\n", "\n")
         new = path.read_bytes()
         assert b"\n" not in new.replace(b"\r\n", b"")                     # Windows line ends kept
         text = new.decode("utf-8").replace("\r\n", "\n")
-        for line in ["# My settings (this comment stays)", "openalex_api_key: 'fake-key'", "  - 'NO'",
-                     "  max_per_country: 80", "from_year: 2019"]:
+        for line in ["# My settings (this comment stays)", "openalex_api_key: 'fake-key'", "  api_key: secret-search-key",
+                     "  - 'NO'", "  max_per_country: 80", "from_year: 2019"]:
             assert line in text.split("\n"), line
         keys = [m.group(1) for m in re.finditer(r"^([a-z_]+):", text, re.M)]
         assert keys.index("topic_weights") == keys.index("topics") + 1
         cfg = config.load(path)
-        assert set(cfg["topic_ids"]) == A_CORE | set(A_ADJACENT) and "T12225" not in cfg["topic_ids"]
+        assert set(cfg["topic_ids"]) == A_CORE | set(A_ADJACENT) | set(A_SUBFIELD) and "T12225" not in cfg["topic_ids"]
         assert cfg["topic_groups"]["T11843"] == "family business" and cfg["topic_groups"]["T10344"] == fe.ADJACENT_GROUP
+        assert cfg["topic_groups"]["T13151"] == "strategy" and cfg["topic_groups"]["T12345"] == fe.SUBFIELD_GROUP
         assert cfg["country_groups"][0]["countries"] == ["DE", "NO"] and cfg["core_journals_only"] is True
         raw = yaml.safe_load(text)
         assert raw["topic_weights"]["T10058"] == {"weight": 1.0, "tier": "core"}
-        assert raw["topic_weights"]["T10344"] == {"weight": 0.5, "tier": "adjacent"}
+        assert raw["topic_weights"]["T13151"] == {"weight": 0.6, "tier": "core"}
+        assert raw["topic_weights"]["T10344"] == {"weight": 0.75, "tier": "adjacent"}
+        assert raw["topic_weights"]["T12345"] == {"weight": 0.5, "tier": "subfield"}
         assert raw["fit_terms"]["Digitalization"] == {"weight": 3, "terms": ["digital*"]}       # own theme stays
         fb = raw["fit_terms"]["family business"]
         assert fb["weight"] == 2 and fb["terms"][0] == "family business*" and "socioemotional wealth*" in fb["terms"]
-        assert raw["field_profile"]["keywords"] == A_KEYWORDS and raw["field_profile"]["translations_status"] == "check"
-        assert raw["field_profile"]["translations"]["family business"]["de"] == ["Familienunternehmen"]
+        prof = raw["field_profile"]
+        assert prof["keywords"] == A_KEYWORDS and prof["translations_status"] == "check"
+        assert prof["translations"]["family business"]["de"] == ["Familienunternehmen"]
+        assert (prof["core_topics"], prof["adjacent_topics"], prof["subfield_topics"]) == (8, 4, 1)
+        assert prof["broad_keywords"] == ["strategy"]
         Finder(cfg)                                                       # today's finder reads the new config
         # K for another field: earlier topics stay as "manual", earlier generated fit themes are replaced
         os.environ["FIELD_KEYWORDS"] = "medieval history"
@@ -330,16 +391,22 @@ def test_write_config_and_keep():
         assert code == 0
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert raw["topic_weights"]["T10595"]["tier"] == "core" and raw["topic_weights"]["T10058"]["tier"] == "manual"
-        assert raw["topic_weights"]["T14451"]["tier"] == "adjacent"
+        assert raw["topic_weights"]["T12886"]["tier"] == "adjacent" and raw["topic_weights"]["T30002"]["tier"] == "subfield"
         assert set(raw["fit_terms"]) == {"Digitalization", "medieval history"}
-        assert raw["core_journals_only"] is False and raw["field_profile"]["kept_from_before"] == 12
+        assert raw["core_journals_only"] is False and raw["field_profile"]["kept_from_before"] == 13
         assert len(list(out.glob("professors_config_*.yaml.bak"))) == 2
         # core only
         assert fe.main(["--keywords", "medieval history", "--config", str(path), "--write", "--core-only",
                         "--no-excel"], http=FakeHttp()) == 0
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        assert {w["tier"] for w in raw["topic_weights"].values()} == {"core"} and fe.ADJACENT_GROUP not in raw["topics"]
-        # no keywords, or no file to write to
+        assert {w["tier"] for w in raw["topic_weights"].values()} == {"core"}
+        assert fe.ADJACENT_GROUP not in raw["topics"] and fe.SUBFIELD_GROUP not in raw["topics"]
+        # a broad keyword alone adds nothing and says so; no keywords, or no file to write to
+        before = path.read_bytes()
+        assert fe.main(["--keywords", "strategy", "--config", str(path), "--write"], http=FakeHttp()) == 3
+        assert path.read_bytes() == before
+        alone = json.loads(next(out.glob("Field_*_strategy.json")).read_text(encoding="utf-8"))
+        assert alone["core"] == [] and any("too broad" in n and "added no topics" in n for n in alone["notes"])
         assert fe.main(["--keywords", " , ", "--config", str(path)], http=FakeHttp()) == 2
         assert fe.main(["--keywords", "strategy", "--config", str(folder / "missing.yaml"), "--write"],
                        http=FakeHttp()) == 1
@@ -350,7 +417,8 @@ def test_cost_cap():
         path = make_cfg(Path(tmp))
         cfg = config.load(path)
         http = fe.CappedHttp(cfg["cache_dir"], "test", max_cost=0.0025, log=QUIET,
-                             min_interval={"api.openalex.org": 0, "www.wikidata.org": 0, "default": 0})
+                             min_interval={"api.openalex.org": 0, "www.wikidata.org": 0, "query.wikidata.org": 0,
+                                           "default": 0})
         fake = FakeHttp()
         http.session = FakeSession(fake)
         before = path.read_bytes()
@@ -362,7 +430,8 @@ def test_cost_cap():
         assert "spending cap" in res["stopped"] and res["translations"]  # translations still come (Wikidata is free)
         # the answers already paid for are cached: a second run with a higher cap does not ask again for them
         http2 = fe.CappedHttp(cfg["cache_dir"], "test", max_cost=1.0, log=QUIET,
-                              min_interval={"api.openalex.org": 0, "www.wikidata.org": 0, "default": 0})
+                              min_interval={"api.openalex.org": 0, "www.wikidata.org": 0, "query.wikidata.org": 0,
+                                            "default": 0})
         fake2 = FakeHttp()
         http2.session = FakeSession(fake2)
         res2 = fe.expand(cfg, A_KEYWORDS, http2, log=QUIET)
@@ -383,19 +452,31 @@ def test_helpers():
     assert fe.CappedHttp.price("https://www.wikidata.org/w/api.php?action=x") == 0.0
     assert fe.settings({"field_expansion": {"min_share": "0.05", "languages": ["de", False]}})["languages"] == ["de", "nb"]
     assert fe.settings({"field_expansion": {"min_share": "0.05"}})["min_share"] == 0.05
-    # Wikidata judgement
-    assert fe.judge_item({"description": "2004 vocal track by Kanye West"})[0] == "rejected"
-    assert fe.judge_item({"description": "American television series"})[0] == "rejected"
-    assert fe.judge_item({"description": "German economist (born 1960)"})[0] == "rejected"
-    assert fe.judge_item({"description": "Wikimedia disambiguation page"})[0] == "rejected"
-    assert fe.judge_item({"description": "history during the Middle Ages"})[0] == "fit"
-    assert fe.judge_item({"description": "creation or extraction of economic value"})[0] == "fit"
+    assert fe.settings({})["count_extra_topics"] is True and fe.settings({})["subfield_min_authors"] == 2
+    # Wikidata judgement: descriptions first, then the classes
+    for desc in ["2004 vocal track by Kanye West", "American television series", "German economist (born 1960)",
+                 "Wikimedia disambiguation page", "American technology company", "company in Gothenburg, Sweden",
+                 "Japanese multinational conglomerate", "smartphone model", "iTunes U genre", "book series"]:
+        assert fe.judge_item({"description": desc})[0] == "rejected", desc
+    for desc in ["history during the Middle Ages", "creation or extraction of economic value", "type of company",
+                 "company that is significantly influenced by a family", "branch of economics",
+                 "management of innovation within an organization", "high-level plan to achieve objectives"]:
+        assert fe.judge_item({"description": desc})[0] == "fit", desc
     assert fe.judge_item({"description": "large bird"})[0] == "possible"
-    chosen, rows = fe.choose_item("crane", [{"id": "Q1", "label": "Crane", "description": "1990 song"},
-                                            {"id": "Q2", "label": "crane", "description": "large bird"}])
-    assert chosen["qid"] == "Q2" and rows[0]["verdict"] == "rejected"
-    assert fe.choose_item("crane", [{"id": "Q3", "label": "tower crane", "description": "large bird"}])[0] is None
+    assert fe.judge_classes({"P31": {"Q891723"}, "P279": set()}) == (False, "Wikidata classes it as public company")
+    assert fe.judge_classes({"P31": {"Q891723"}, "P279": {"Q1"}})[0] is False          # an instance of a company
+    assert fe.judge_classes({"P31": set(), "P279": {"Q1"}})[0] is True
+    assert fe.judge_classes({"P31": {"Q11862829"}, "P279": set()})[0] is True
+    assert fe.judge_classes({"P31": {"Q12345678"}, "P279": set()})[0] is False
+    assert fe.judge_classes(None)[0] is False
+    order, rows = fe.choose_item("crane", [{"id": "Q1", "label": "Crane", "description": "1990 song"},
+                                           {"id": "Q2", "label": "crane", "description": "large bird"},
+                                           {"id": "Q3", "label": "tower crane", "description": "type of machine"}])
+    assert [r["qid"] for r in order] == ["Q2", "Q3"] and rows[0]["verdict"] == "rejected"
     assert fe.name_match("family business", {"label": "family-owned business", "aliases": ["Family Business"]}) == "exact"
+    # backups: keys blanked, everything else kept
+    assert fe.blank_keys("openalex_api_key: abc\nsearch_api:\n  api_key: 'x y'\n  provider: brave\n") == \
+        "openalex_api_key: ''\nsearch_api:\n  api_key: ''\n  provider: brave\n"
     # YAML blocks: replaced in place, missing keys added after their anchor or at the end
     text = "# top\na: 1\ntopics: []\n\n# about b\nb:\n- x\n- y\nc: 'NO'\n"
     new = fe.replace_blocks(text, {"topics": {"G": {"T1": "One"}}, "topic_weights": {"T1": {"weight": 1.0, "tier": "core"}},

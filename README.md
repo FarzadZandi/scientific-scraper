@@ -113,24 +113,30 @@ Double-click `Professors\expand_field.bat` and type a few keywords for your fiel
 example `entrepreneurship, family business, innovation management, strategy` or `medieval history`. The tool looks
 them up in OpenAlex and Wikidata and opens `Professors\output\Field_<date>_<keywords>.xlsx`:
 
-- **Topics**: core topics (what your keywords are about) and adjacent topics (where the most active authors in
-  those topics also publish), each with a weight from 0 to 1 and the reason it was chosen. Candidates that were
-  left out, and topics in your settings that the keywords did not find, are listed too.
+- **Topics** in three tiers, each with a weight and the reason it was chosen: **core** topics (what your keywords
+  are about, weight 0.75 to 1), **adjacent** topics (where the most active authors in the core topics also publish,
+  0.5 to 0.75) and **subfield** topics (other topics of the OpenAlex subfields that hold several core topics, when
+  those authors publish there and your keywords appear there more often than usual, 0.5). Candidates that were left
+  out, and topics in your settings that the keywords did not find, are listed too.
+- A keyword that is too broad (a single word such as "strategy") never adds topics on its own: it is used only inside
+  the subfields of your other keywords, and the workbook says so. Use phrases of two or three words where you can.
 - **Keywords**: related English keywords from OpenAlex.
-- **Translations**: your keywords in other European languages from Wikidata. Wikidata sometimes lists another
-  meaning first (a song called "Family Business"), so an item is used only when its description fits a field of
-  study or concept. Every translation is marked "check".
+- **Translations**: your keywords in other European languages from Wikidata. Wikidata often lists other meanings first
+  (a song called "Family Business", a company called "Strategy"), so an item is used only when its description reads
+  like a concept and Wikidata classes it as a concept or field of study. Every translation is marked "check".
 - **Journals**: whether to keep `core_journals_only` on. History and similar fields need it off.
 
 Back in the window, type **Y** to save the result in `professors_config.yaml` (your current topics are replaced),
 **K** to keep your current topics and add the new ones, or press Enter to change nothing. Saving keeps a copy of the
-old file in the output folder (`professors_config_<date>.yaml.bak`). It writes the topics, their weights and tiers
-(`topic_weights`), one fit-term theme per keyword (your own themes stay), `core_journals_only` and a record of the
-run (`field_profile`). Countries, keys and other settings stay as they are. A run costs about one or two US cents
-of the OpenAlex budget; running it again with the same keywords within 30 days is free.
+old file in the output folder (`professors_config_<date>.yaml.bak`) with the keys left out (paste your OpenAlex key
+again if you ever restore it). It writes the topics, their weights and tiers (`topic_weights`), one fit-term theme per
+keyword (your own themes stay), `core_journals_only` and a record of the run (`field_profile`). Countries, keys and
+other settings stay as they are. A run costs about two US cents of the OpenAlex budget; running it again with the same
+keywords within 30 days is free.
 
-Optional settings under `field_expansion:` in `professors_config.yaml`, with their defaults: `min_share: 0.02`
+Optional settings under `field_expansion:` in `professors_config.yaml`, with their defaults: `min_share: 0.01`
 (share of a keyword's works a core topic needs), `min_lift: 3` (times its usual share), `broad_below: 0.10`,
-`max_core: 30`, `max_adjacent: 20`, `adjacent_min_author_share: 0.03`, `fit_weight: 2`, `languages` (30 European
+`max_core: 40`, `max_adjacent: 40`, `adjacent_min_author_share: 0.02`, `subfield_min_core: 2`,
+`subfield_min_authors: 2`, `subfield_min_lift: 2`, `max_subfield: 40`, `fit_weight: 2`, `languages` (30 European
 languages) and `max_cost_usd: 0.10`. Command line:
 `python -m professor_finder.field_expand --keywords "..." [--write] [--keep-current] [--core-only]`.

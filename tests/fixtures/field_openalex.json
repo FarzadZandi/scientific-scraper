@@ -4,85 +4,1056 @@
  "core_total": 3000000,
  "first_page": 5,
  "topics": {
-  "T10058": {"name": "Entrepreneurship Studies and Influences", "subfield": ["1408", "Strategy and Management"], "field": ["14", "Business, Management and Accounting"], "size": 20000, "core_share": 0.45,
-             "keywords": [["Entrepreneurial Orientation", 0.8], ["Opportunity Recognition", 0.7], ["New Venture Creation", 0.6]], "legacy": ["Entrepreneurship", "Self-Efficacy"]},
-  "T13276": {"name": "University-Industry-Government Innovation Models", "subfield": ["1405", "Management of Technology and Innovation"], "field": ["14", "Business, Management and Accounting"], "size": 15000, "core_share": 0.45,
-             "keywords": [["Triple Helix", 0.9], ["Academic Entrepreneurship", 0.6]]},
-  "T11903": {"name": "Private Equity and Venture Capital", "subfield": ["2003", "Finance"], "field": ["20", "Economics, Econometrics and Finance"], "size": 12000, "core_share": 0.45,
-             "keywords": [["Venture Capital", 0.9]]},
-  "T10003": {"name": "Innovation and Knowledge Management", "subfield": ["1405", "Management of Technology and Innovation"], "field": ["14", "Business, Management and Accounting"], "size": 25000, "core_share": 0.45,
-             "keywords": [["Knowledge Management", 0.8], ["Open Innovation", 0.7]]},
-  "T11843": {"name": "Family Business Performance and Succession", "subfield": ["1408", "Strategy and Management"], "field": ["14", "Business, Management and Accounting"], "size": 8000, "core_share": 0.45,
-             "keywords": [["Socioemotional Wealth", 0.95], ["Family Firms", 0.9], ["Succession", 0.6]]},
-  "T10910": {"name": "Corporate Governance and Management", "subfield": ["2003", "Finance"], "field": ["20", "Economics, Econometrics and Finance"], "size": 18000, "core_share": 0.45,
-             "keywords": [["Board of Directors", 0.7]]},
-  "T14000": {"name": "Family Firm Internationalization", "subfield": ["1408", "Strategy and Management"], "field": ["14", "Business, Management and Accounting"], "size": 2000, "core_share": 0.45,
-             "keywords": [["Internationalization", 0.4]]},
-  "T14001": {"name": "Family Media Business History", "subfield": ["1202", "History"], "field": ["12", "Arts and Humanities"], "size": 1000, "core_share": 0.1},
-  "T13151": {"name": "Corporate Strategy and Business Model Case Studies", "subfield": ["1408", "Strategy and Management"], "field": ["14", "Business, Management and Accounting"], "size": 30000, "core_share": 0.45,
-             "keywords": [["Business Model", 0.8], ["Strategic Management", 0.7]]},
-  "T20001": {"name": "Cancer Treatment Strategies", "subfield": ["2730", "Oncology"], "field": ["27", "Medicine"], "size": 500000, "core_share": 0.6},
-  "T20002": {"name": "Military Strategy and Defense Policy", "subfield": ["3320", "Political Science and International Relations"], "field": ["33", "Social Sciences"], "size": 20000, "core_share": 0.3},
-  "T20003": {"name": "Teaching Strategies and Learning", "subfield": ["3304", "Education"], "field": ["33", "Social Sciences"], "size": 50000, "core_share": 0.3},
-  "T20004": {"name": "Economic Growth and Development", "subfield": ["2002", "Economics and Econometrics"], "field": ["20", "Economics, Econometrics and Finance"], "size": 300000, "core_share": 0.4},
-  "T99001": {"name": "Tiny Topic", "subfield": ["1408", "Strategy and Management"], "field": ["14", "Business, Management and Accounting"], "size": 1000, "core_share": 0.4},
-  "T10344": {"name": "Management and Organizational Studies", "subfield": ["1407", "Organizational Behavior and Human Resource Management"], "field": ["14", "Business, Management and Accounting"], "size": 60000, "core_share": 0.4},
-  "T12751": {"name": "Leadership and Management in Organizations", "subfield": ["1408", "Strategy and Management"], "field": ["14", "Business, Management and Accounting"], "size": 20000, "core_share": 0.4},
-  "T10019": {"name": "Corporate Finance and Governance", "subfield": ["2003", "Finance"], "field": ["20", "Economics, Econometrics and Finance"], "size": 40000, "core_share": 0.5},
-  "T10856": {"name": "Intellectual Property and Patents", "subfield": ["1405", "Management of Technology and Innovation"], "field": ["14", "Business, Management and Accounting"], "size": 15000, "core_share": 0.4},
-  "T11675": {"name": "Open Source Software Innovations", "subfield": ["1706", "Computer Science Applications"], "field": ["17", "Computer Science"], "size": 10000, "core_share": 0.5},
-  "T10970": {"name": "Team Dynamics and Performance", "subfield": ["3207", "Social Psychology"], "field": ["32", "Psychology"], "size": 12000, "core_share": 0.5},
-  "T12345": {"name": "Niche Management Topic", "subfield": ["1408", "Strategy and Management"], "field": ["14", "Business, Management and Accounting"], "size": 3000, "core_share": 0.4},
-  "T10595": {"name": "Medieval Literature and History", "subfield": ["1202", "History"], "field": ["12", "Arts and Humanities"], "size": 30000, "core_share": 0.04,
-             "keywords": [["Middle Ages", 0.9], ["Chronicles", 0.5]]},
-  "T12999": {"name": "Medieval History and Crusades", "subfield": ["1202", "History"], "field": ["12", "Arts and Humanities"], "size": 10000, "core_share": 0.04,
-             "keywords": [["Crusades", 0.95]]},
-  "T14021": {"name": "Medieval European Literature and History", "subfield": ["1202", "History"], "field": ["12", "Arts and Humanities"], "size": 8000, "core_share": 0.04},
-  "T12076": {"name": "Renaissance and Early Modern Studies", "subfield": ["1202", "History"], "field": ["12", "Arts and Humanities"], "size": 20000, "core_share": 0.05},
-  "T13739": {"name": "Medieval and Early Modern Justice", "subfield": ["1202", "History"], "field": ["12", "Arts and Humanities"], "size": 5000, "core_share": 0.04},
-  "T99002": {"name": "General Humanities Topic", "subfield": ["1208", "Literature and Literary Theory"], "field": ["12", "Arts and Humanities"], "size": 400000, "core_share": 0.1},
-  "T14451": {"name": "Historical and Religious Studies of Rome", "subfield": ["1202", "History"], "field": ["12", "Arts and Humanities"], "size": 9000, "core_share": 0.05},
-  "T12886": {"name": "Historical and Cultural Studies of Poland", "subfield": ["1202", "History"], "field": ["12", "Arts and Humanities"], "size": 7000, "core_share": 0.03},
-  "T10605": {"name": "Historical Economic and Social Studies", "subfield": ["2002", "Economics and Econometrics"], "field": ["20", "Economics, Econometrics and Finance"], "size": 15000, "core_share": 0.3}
+  "T10058": {
+   "name": "Entrepreneurship Studies and Influences",
+   "subfield": [
+    "1408",
+    "Strategy and Management"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 20000,
+   "core_share": 0.45,
+   "keywords": [
+    [
+     "Entrepreneurial Orientation",
+     0.8
+    ],
+    [
+     "Opportunity Recognition",
+     0.7
+    ],
+    [
+     "New Venture Creation",
+     0.6
+    ]
+   ],
+   "legacy": [
+    "Entrepreneurship",
+    "Self-Efficacy"
+   ]
+  },
+  "T13276": {
+   "name": "University-Industry-Government Innovation Models",
+   "subfield": [
+    "1405",
+    "Management of Technology and Innovation"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 15000,
+   "core_share": 0.45,
+   "keywords": [
+    [
+     "Triple Helix",
+     0.9
+    ],
+    [
+     "Academic Entrepreneurship",
+     0.6
+    ]
+   ]
+  },
+  "T11903": {
+   "name": "Private Equity and Venture Capital",
+   "subfield": [
+    "2003",
+    "Finance"
+   ],
+   "field": [
+    "20",
+    "Economics, Econometrics and Finance"
+   ],
+   "size": 12000,
+   "core_share": 0.45,
+   "keywords": [
+    [
+     "Venture Capital",
+     0.9
+    ]
+   ]
+  },
+  "T10003": {
+   "name": "Innovation and Knowledge Management",
+   "subfield": [
+    "1405",
+    "Management of Technology and Innovation"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 25000,
+   "core_share": 0.45,
+   "keywords": [
+    [
+     "Knowledge Management",
+     0.8
+    ],
+    [
+     "Open Innovation",
+     0.7
+    ]
+   ]
+  },
+  "T11843": {
+   "name": "Family Business Performance and Succession",
+   "subfield": [
+    "1408",
+    "Strategy and Management"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 8000,
+   "core_share": 0.45,
+   "keywords": [
+    [
+     "Socioemotional Wealth",
+     0.95
+    ],
+    [
+     "Family Firms",
+     0.9
+    ],
+    [
+     "Succession",
+     0.6
+    ]
+   ]
+  },
+  "T10910": {
+   "name": "Corporate Governance and Management",
+   "subfield": [
+    "2003",
+    "Finance"
+   ],
+   "field": [
+    "20",
+    "Economics, Econometrics and Finance"
+   ],
+   "size": 18000,
+   "core_share": 0.45,
+   "keywords": [
+    [
+     "Board of Directors",
+     0.7
+    ]
+   ]
+  },
+  "T14000": {
+   "name": "Family Firm Internationalization",
+   "subfield": [
+    "1408",
+    "Strategy and Management"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 2000,
+   "core_share": 0.45,
+   "keywords": [
+    [
+     "Internationalization",
+     0.4
+    ]
+   ]
+  },
+  "T14001": {
+   "name": "Family Media Business History",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 1000,
+   "core_share": 0.1
+  },
+  "T13151": {
+   "name": "Corporate Strategy and Business Model Case Studies",
+   "subfield": [
+    "1408",
+    "Strategy and Management"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 30000,
+   "core_share": 0.45,
+   "keywords": [
+    [
+     "Business Model",
+     0.8
+    ],
+    [
+     "Strategic Management",
+     0.7
+    ]
+   ]
+  },
+  "T20001": {
+   "name": "Cancer Treatment Strategies",
+   "subfield": [
+    "2730",
+    "Oncology"
+   ],
+   "field": [
+    "27",
+    "Medicine"
+   ],
+   "size": 500000,
+   "core_share": 0.6
+  },
+  "T20002": {
+   "name": "Military Strategy and Defense Policy",
+   "subfield": [
+    "3320",
+    "Political Science and International Relations"
+   ],
+   "field": [
+    "33",
+    "Social Sciences"
+   ],
+   "size": 20000,
+   "core_share": 0.3
+  },
+  "T20003": {
+   "name": "Teaching Strategies and Learning",
+   "subfield": [
+    "3304",
+    "Education"
+   ],
+   "field": [
+    "33",
+    "Social Sciences"
+   ],
+   "size": 50000,
+   "core_share": 0.3
+  },
+  "T20004": {
+   "name": "Economic Growth and Development",
+   "subfield": [
+    "2002",
+    "Economics and Econometrics"
+   ],
+   "field": [
+    "20",
+    "Economics, Econometrics and Finance"
+   ],
+   "size": 300000,
+   "core_share": 0.4
+  },
+  "T99001": {
+   "name": "Tiny Topic",
+   "subfield": [
+    "1408",
+    "Strategy and Management"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 1000,
+   "core_share": 0.4
+  },
+  "T10344": {
+   "name": "Management and Organizational Studies",
+   "subfield": [
+    "1407",
+    "Organizational Behavior and Human Resource Management"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 60000,
+   "core_share": 0.4
+  },
+  "T12751": {
+   "name": "Leadership and Management in Organizations",
+   "subfield": [
+    "1408",
+    "Strategy and Management"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 20000,
+   "core_share": 0.4
+  },
+  "T10019": {
+   "name": "Corporate Finance and Governance",
+   "subfield": [
+    "2003",
+    "Finance"
+   ],
+   "field": [
+    "20",
+    "Economics, Econometrics and Finance"
+   ],
+   "size": 40000,
+   "core_share": 0.5
+  },
+  "T10856": {
+   "name": "Intellectual Property and Patents",
+   "subfield": [
+    "1405",
+    "Management of Technology and Innovation"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 15000,
+   "core_share": 0.4
+  },
+  "T11675": {
+   "name": "Open Source Software Innovations",
+   "subfield": [
+    "1706",
+    "Computer Science Applications"
+   ],
+   "field": [
+    "17",
+    "Computer Science"
+   ],
+   "size": 10000,
+   "core_share": 0.5
+  },
+  "T10970": {
+   "name": "Team Dynamics and Performance",
+   "subfield": [
+    "3207",
+    "Social Psychology"
+   ],
+   "field": [
+    "32",
+    "Psychology"
+   ],
+   "size": 12000,
+   "core_share": 0.5
+  },
+  "T12345": {
+   "name": "Niche Management Topic",
+   "subfield": [
+    "1408",
+    "Strategy and Management"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 3000,
+   "core_share": 0.4
+  },
+  "T10595": {
+   "name": "Medieval Literature and History",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 30000,
+   "core_share": 0.04,
+   "keywords": [
+    [
+     "Middle Ages",
+     0.9
+    ],
+    [
+     "Chronicles",
+     0.5
+    ]
+   ]
+  },
+  "T12999": {
+   "name": "Medieval History and Crusades",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 10000,
+   "core_share": 0.04,
+   "keywords": [
+    [
+     "Crusades",
+     0.95
+    ]
+   ]
+  },
+  "T14021": {
+   "name": "Medieval European Literature and History",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 8000,
+   "core_share": 0.04
+  },
+  "T12076": {
+   "name": "Renaissance and Early Modern Studies",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 20000,
+   "core_share": 0.05
+  },
+  "T13739": {
+   "name": "Medieval and Early Modern Justice",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 5000,
+   "core_share": 0.04
+  },
+  "T99002": {
+   "name": "General Humanities Topic",
+   "subfield": [
+    "1208",
+    "Literature and Literary Theory"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 400000,
+   "core_share": 0.1
+  },
+  "T14451": {
+   "name": "Historical and Religious Studies of Rome",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 9000,
+   "core_share": 0.05
+  },
+  "T12886": {
+   "name": "Historical and Cultural Studies of Poland",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 7000,
+   "core_share": 0.03
+  },
+  "T10605": {
+   "name": "Historical Economic and Social Studies",
+   "subfield": [
+    "2002",
+    "Economics and Econometrics"
+   ],
+   "field": [
+    "20",
+    "Economics, Econometrics and Finance"
+   ],
+   "size": 15000,
+   "core_share": 0.3
+  },
+  "T30001": {
+   "name": "Unrelated Strategy-Subfield Topic",
+   "subfield": [
+    "1408",
+    "Strategy and Management"
+   ],
+   "field": [
+    "14",
+    "Business, Management and Accounting"
+   ],
+   "size": 5000,
+   "core_share": 0.4
+  },
+  "T30002": {
+   "name": "Medieval Manuscript Studies",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 4000,
+   "core_share": 0.03
+  },
+  "T30003": {
+   "name": "Australian History and Society",
+   "subfield": [
+    "1202",
+    "History"
+   ],
+   "field": [
+    "12",
+    "Arts and Humanities"
+   ],
+   "size": 6000,
+   "core_share": 0.05
+  }
  },
  "searches": {
-  "entrepreneurship": {"total": 50000, "groups": [["T10058", 15000], ["T13276", 3000], ["T11903", 2000], ["T10003", 1500], ["T20004", 1500], ["T11843", 1200], ["T99001", 50]]},
-  "family business": {"total": 10000, "groups": [["T11843", 5000], ["T10910", 800], ["T10058", 600], ["T14000", 80], ["T14001", 10]]},
-  "innovation management": {"total": 8000, "groups": [["T10003", 2400], ["T13276", 600], ["T10058", 400]]},
-  "strategy": {"total": 100000, "groups": [["T13151", 6000], ["T20001", 5000], ["T20002", 4000], ["T20003", 3000], ["T10910", 2500], ["T10058", 2200]]},
-  "medieval history": {"total": 5000, "groups": [["T10595", 1500], ["T12999", 900], ["T14021", 400], ["T99002", 200], ["T12076", 150], ["T14451", 60], ["T13739", 40]]}
+  "entrepreneurship": {
+   "total": 50000,
+   "groups": [
+    [
+     "T10058",
+     15000
+    ],
+    [
+     "T13276",
+     3000
+    ],
+    [
+     "T11903",
+     2000
+    ],
+    [
+     "T10003",
+     1500
+    ],
+    [
+     "T20004",
+     1500
+    ],
+    [
+     "T11843",
+     1200
+    ],
+    [
+     "T12345",
+     100
+    ],
+    [
+     "T99001",
+     50
+    ]
+   ]
+  },
+  "family business": {
+   "total": 10000,
+   "groups": [
+    [
+     "T11843",
+     5000
+    ],
+    [
+     "T10910",
+     800
+    ],
+    [
+     "T10058",
+     600
+    ],
+    [
+     "T14000",
+     80
+    ],
+    [
+     "T14001",
+     10
+    ]
+   ]
+  },
+  "innovation management": {
+   "total": 8000,
+   "groups": [
+    [
+     "T10003",
+     2400
+    ],
+    [
+     "T13276",
+     600
+    ],
+    [
+     "T10058",
+     400
+    ]
+   ]
+  },
+  "strategy": {
+   "total": 100000,
+   "groups": [
+    [
+     "T13151",
+     6000
+    ],
+    [
+     "T20001",
+     5000
+    ],
+    [
+     "T20002",
+     4000
+    ],
+    [
+     "T20003",
+     3000
+    ],
+    [
+     "T10910",
+     2500
+    ],
+    [
+     "T10058",
+     2200
+    ]
+   ]
+  },
+  "medieval history": {
+   "total": 5000,
+   "groups": [
+    [
+     "T10595",
+     1500
+    ],
+    [
+     "T12999",
+     900
+    ],
+    [
+     "T14021",
+     400
+    ],
+    [
+     "T99002",
+     200
+    ],
+    [
+     "T12076",
+     150
+    ],
+    [
+     "T14451",
+     60
+    ],
+    [
+     "T13739",
+     40
+    ],
+    [
+     "T30002",
+     20
+    ]
+   ]
+  }
  },
  "name_hits": {
-  "entrepreneurship": ["T10058"],
-  "family business": ["T11843", "T14000", "T14001"],
-  "innovation management": ["T10003"],
-  "strategy": ["T13151", "T20001"],
-  "medieval history": ["T10595", "T12999", "T14021", "T13739"]
+  "entrepreneurship": [
+   "T10058"
+  ],
+  "family business": [
+   "T11843",
+   "T14000",
+   "T14001"
+  ],
+  "innovation management": [
+   "T10003"
+  ],
+  "strategy": [
+   "T13151",
+   "T20001"
+  ],
+  "medieval history": [
+   "T10595",
+   "T12999",
+   "T14021",
+   "T13739"
+  ]
  },
  "topic_authors": {
-  "T10058": [["A01", 40], ["A02", 35], ["A03", 30], ["A04", 28], ["A05", 25]],
-  "T11843": [["A06", 30], ["A07", 26], ["A08", 22]],
-  "T10003": [["A09", 20], ["A10", 18]],
-  "T10595": [["A21", 20], ["A22", 18], ["A23", 15]],
-  "T12999": [["A24", 14], ["A25", 12]],
-  "T14021": [["A26", 10]]
+  "T10058": [
+   [
+    "A01",
+    40
+   ],
+   [
+    "A02",
+    35
+   ],
+   [
+    "A03",
+    30
+   ],
+   [
+    "A04",
+    28
+   ],
+   [
+    "A05",
+    25
+   ]
+  ],
+  "T11843": [
+   [
+    "A06",
+    30
+   ],
+   [
+    "A07",
+    26
+   ],
+   [
+    "A08",
+    22
+   ]
+  ],
+  "T10003": [
+   [
+    "A09",
+    20
+   ],
+   [
+    "A10",
+    18
+   ]
+  ],
+  "T10595": [
+   [
+    "A21",
+    20
+   ],
+   [
+    "A22",
+    18
+   ],
+   [
+    "A23",
+    15
+   ]
+  ],
+  "T12999": [
+   [
+    "A24",
+    14
+   ],
+   [
+    "A25",
+    12
+   ]
+  ],
+  "T14021": [
+   [
+    "A26",
+    10
+   ]
+  ]
  },
  "authors": {
-  "A01": [["T10058", 30], ["T10344", 10], ["T12751", 8], ["T11675", 5]],
-  "A02": [["T10058", 25], ["T10344", 9], ["T12751", 7], ["T10970", 4]],
-  "A03": [["T10058", 20], ["T10344", 8], ["T10019", 6], ["T11675", 5]],
-  "A04": [["T10058", 18], ["T10344", 7], ["T10019", 6], ["T10970", 4]],
-  "A05": [["T10058", 15], ["T10344", 6], ["T10019", 5], ["T11675", 4]],
-  "A06": [["T11843", 20], ["T10344", 6], ["T10856", 5], ["T10970", 3]],
-  "A07": [["T11843", 18], ["T12751", 6], ["T10856", 5], ["T11675", 4]],
-  "A08": [["T11843", 15], ["T12751", 5], ["T10856", 4], ["T10970", 3]],
-  "A09": [["T10003", 14], ["T12751", 5], ["T11675", 4], ["T12345", 3]],
-  "A10": [["T10003", 12], ["T10019", 4], ["T12345", 3]],
-  "A21": [["T10595", 15], ["T14451", 6], ["T10605", 4]],
-  "A22": [["T10595", 12], ["T14451", 5], ["T12886", 4]],
-  "A23": [["T10595", 10], ["T14451", 4], ["T12886", 3]],
-  "A24": [["T12999", 10], ["T14451", 4], ["T10605", 3]],
-  "A25": [["T12999", 9], ["T12886", 3]],
-  "A26": [["T14021", 8], ["T10605", 3]]
+  "A01": [
+   [
+    "T10058",
+    30
+   ],
+   [
+    "T10344",
+    10
+   ],
+   [
+    "T12751",
+    8
+   ],
+   [
+    "T11675",
+    5
+   ],
+   [
+    "T30001",
+    2
+   ]
+  ],
+  "A02": [
+   [
+    "T10058",
+    25
+   ],
+   [
+    "T10344",
+    9
+   ],
+   [
+    "T12751",
+    7
+   ],
+   [
+    "T10970",
+    4
+   ],
+   [
+    "T30001",
+    2
+   ]
+  ],
+  "A03": [
+   [
+    "T10058",
+    20
+   ],
+   [
+    "T10344",
+    8
+   ],
+   [
+    "T10019",
+    6
+   ],
+   [
+    "T11675",
+    5
+   ]
+  ],
+  "A04": [
+   [
+    "T10058",
+    18
+   ],
+   [
+    "T10344",
+    7
+   ],
+   [
+    "T10019",
+    6
+   ],
+   [
+    "T10970",
+    4
+   ]
+  ],
+  "A05": [
+   [
+    "T10058",
+    15
+   ],
+   [
+    "T10344",
+    6
+   ],
+   [
+    "T10019",
+    5
+   ],
+   [
+    "T11675",
+    4
+   ]
+  ],
+  "A06": [
+   [
+    "T11843",
+    20
+   ],
+   [
+    "T10344",
+    6
+   ],
+   [
+    "T10856",
+    5
+   ],
+   [
+    "T10970",
+    3
+   ]
+  ],
+  "A07": [
+   [
+    "T11843",
+    18
+   ],
+   [
+    "T12751",
+    6
+   ],
+   [
+    "T10856",
+    5
+   ],
+   [
+    "T11675",
+    4
+   ]
+  ],
+  "A08": [
+   [
+    "T11843",
+    15
+   ],
+   [
+    "T12751",
+    5
+   ],
+   [
+    "T10856",
+    4
+   ],
+   [
+    "T10970",
+    3
+   ]
+  ],
+  "A09": [
+   [
+    "T10003",
+    14
+   ],
+   [
+    "T12751",
+    5
+   ],
+   [
+    "T11675",
+    4
+   ],
+   [
+    "T12345",
+    3
+   ]
+  ],
+  "A10": [
+   [
+    "T10003",
+    12
+   ],
+   [
+    "T10019",
+    4
+   ],
+   [
+    "T12345",
+    3
+   ]
+  ],
+  "A21": [
+   [
+    "T10595",
+    15
+   ],
+   [
+    "T14451",
+    6
+   ],
+   [
+    "T10605",
+    4
+   ],
+   [
+    "T30002",
+    3
+   ]
+  ],
+  "A22": [
+   [
+    "T10595",
+    12
+   ],
+   [
+    "T14451",
+    5
+   ],
+   [
+    "T12886",
+    4
+   ]
+  ],
+  "A23": [
+   [
+    "T10595",
+    10
+   ],
+   [
+    "T14451",
+    4
+   ],
+   [
+    "T12886",
+    3
+   ]
+  ],
+  "A24": [
+   [
+    "T12999",
+    10
+   ],
+   [
+    "T14451",
+    4
+   ],
+   [
+    "T10605",
+    3
+   ],
+   [
+    "T30002",
+    2
+   ]
+  ],
+  "A25": [
+   [
+    "T12999",
+    9
+   ],
+   [
+    "T12886",
+    3
+   ],
+   [
+    "T30003",
+    2
+   ]
+  ],
+  "A26": [
+   [
+    "T14021",
+    8
+   ],
+   [
+    "T10605",
+    3
+   ],
+   [
+    "T30003",
+    2
+   ]
+  ]
  }
 }
