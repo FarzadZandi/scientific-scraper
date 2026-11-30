@@ -14,7 +14,7 @@ DEFAULTS = {
     "search_api": {"provider": "none", "api_key": "", "max_queries_per_run": 200},
     "topics": {},
     "core_journals_only": True,         # true, false or auto (per country, see auto_core_min_share)
-    "auto_core_min_share": 0.15,
+    "auto_core_min_share": 0.25,
     "from_year": 2019,
     "to_year": 2026,
     "fit_terms": {},
@@ -30,6 +30,8 @@ DEFAULTS = {
     "min_h_index": 6,
     "exclude_ranks": ["PhD candidate", "Early career (est.)", "Emeritus / retired"],
     "supervisor_score": {},
+    "min_supervisor_score": 50,         # the main list: at least this score, at most max_per_country rows
+    "more_candidates": {"min_score": 35, "max_per_country": 1000},   # the next band, on its own sheet
     "discovery": {"max_pages_per_batch": 0, "author_profiles": True, "author_profiles_min_works": 3,
                   "institution_lists": "auto", "institutions_per_country": 20, "lookup_min_field_works": 1},
     "enrich_per_country": "auto",

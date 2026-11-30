@@ -24,7 +24,11 @@ ESTIMATE_LABELS = {
     "mid": "Likely assoc. prof. / senior lecturer (est.)",
     "junior": "Likely assistant prof. / postdoc (est.)",
     "early": "Early career (est.)",
+    "retired": "Likely emeritus (est.)",
 }
+# Estimated labels that stand for an ORCID rank in exclude_ranks (they cost points instead of removing)
+ESTIMATE_EQUIV = {ESTIMATE_LABELS["retired"]: "Emeritus / retired"}
+RETIRED_CAREER_YEARS = 45   # first paper this many years ago: most people have retired (tested on the benchmark)
 
 
 def classify_role(role_title: str) -> str:
@@ -49,6 +53,8 @@ def career_start_year(author: dict) -> int | None:
 
 def estimate_seniority(h_index: int, career_years: int | None, works: int) -> str:
     cy = career_years or 0
+    if cy >= RETIRED_CAREER_YEARS:
+        return ESTIMATE_LABELS["retired"]
     if cy >= 15 and h_index >= 15:
         return ESTIMATE_LABELS["senior"]
     if cy >= 10 and h_index >= 10:
@@ -125,6 +131,7 @@ RANK_VALUE = {
     ESTIMATE_LABELS["mid"]: 0.6,
     ESTIMATE_LABELS["junior"]: 0.4,
     ESTIMATE_LABELS["early"]: 0.15,
+    ESTIMATE_LABELS["retired"]: 0.2,
 }
 LEADERSHIP_FLOOR = 0.7      # ORCID says dean, director, head ...: at least this, whatever the estimate
 
@@ -135,9 +142,17 @@ APPLIED = re.compile(r"applied science|fachhochschule|hochschule fur angewandte|
 
 SCORE_DEFAULTS = {
     # points per part; they are rescaled to add up to 100 (fit is left out when no fit terms are set)
-    "weights": {"field_works": 30, "field_share": 15, "fit": 10, "rank": 20, "h_index": 15, "recent": 10},
+    # (tested on the benchmark: share of work in the field ranks senior people better than paper counts)
+    "weights": {"field_works": 10, "field_share": 50, "fit": 10, "rank": 20, "h_index": 10, "recent": 10},
     "field_works_full": 20,     # weighted field papers in the window that earn full marks
     "field_share_full": 0.6,    # share of the person's main topics in the field for full marks
+    # topic tiers from expand_field.bat: a topic counts weight ** topic_weight_power, adjacent and
+    # subfield topics count adjacent_factor / subfield_factor of that, and only no_core_factor of it again
+    # for people without a single core-topic paper (discovery still uses every topic)
+    "topic_weight_power": 4,
+    "adjacent_factor": 0.25,
+    "subfield_factor": 0.15,
+    "no_core_factor": 0.4,
     "h_index_full": 30,
     "recent_full": 6,           # papers in the last three years for full marks
     "target_penalty": 5,        # points off for each target missed (min_field_works, min_field_share, min_h_index)
@@ -152,6 +167,9 @@ def score_settings(cfg: dict) -> dict:
     s["weights"] = {k: max(0.0, float(v or 0)) for k, v in s["weights"].items()}
     for k in ("field_works_full", "field_share_full", "h_index_full", "recent_full"):
         s[k] = max(float(s[k] or 0), 1e-6)
+    s["topic_weight_power"] = max(0.0, float(s["topic_weight_power"] if s["topic_weight_power"] is not None else 1))
+    for k in ("adjacent_factor", "subfield_factor", "no_core_factor"):
+        s[k] = min(1.0, max(0.0, float(s[k] if s[k] is not None else 1)))
     s["target_penalty"] = float(s["target_penalty"] or 0)
     s["estimated_excluded_penalty"] = float(s["estimated_excluded_penalty"] or 0)
     return s
@@ -214,7 +232,8 @@ def supervisor_score(x: dict, s: dict) -> tuple[int, dict, list[str]]:
     if int(x.get("h") or 0) < float(t.get("min_h_index") or 0):
         penalties.append((f"h-index below your target of {t['min_h_index']:g}", s["target_penalty"]))
     base_rank = (x.get("rank") or "").split(" | ")[0]
-    if x.get("rank_source") != "ORCID role title" and base_rank in (x.get("excluded") or ()):
+    excluded = x.get("excluded") or ()
+    if x.get("rank_source") != "ORCID role title" and (base_rank in excluded or ESTIMATE_EQUIV.get(base_rank) in excluded):
         penalties.append((f"estimated rank {base_rank}", s["estimated_excluded_penalty"]))
     points = sum(p for _t, p in penalties if p)
     score -= points
@@ -230,13 +249,17 @@ def why_listed(x: dict, penalties: list[str]) -> str:
         bits.append(x["institution_note"])
     fw = int(x.get("fw") or 0)
     if x.get("estimated"):
-        bits.append(f"about {fw} field paper{'s' if fw != 1 else ''} (estimated from the OpenAlex profile)")
+        bits.append(f"about {fw} field paper{'s' if fw != 1 else ''} (estimated from the OpenAlex profile"
+                    + ("; none of the papers read had a field topic as main topic" if x.get("papers_none") else "")
+                    + ")")
     else:
         text = f"{fw} field paper{'s' if fw != 1 else ''}"
         wfw = float(x.get("wfw") or 0)
         if x.get("weighted") and abs(wfw - fw) >= 0.05:
-            text += f" ({wfw:.1f} weighted)"
+            text += f" ({wfw:.1f} after topic weights)"
         bits.append(text)
+    if x.get("no_core"):
+        bits.append("no core-topic papers, so related topics count less")
     bits.append(f"{100 * float(x.get('share') or 0):.0f}% of main topics in the field")
     rank = (x.get("rank") or "").split(" | ")[0]
     if rank:

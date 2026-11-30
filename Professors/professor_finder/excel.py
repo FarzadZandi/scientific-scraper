@@ -84,19 +84,9 @@ def _paper_text(p: dict) -> str:
     return f"{p['title']} ({', '.join(b for b in bits if b)})"
 
 
-def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
-          country_stats: dict | None = None, estimate: dict | None = None) -> Path:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Professors"
-    from_year = cfg.get("from_year", 2019)
+def _people_sheet(ws, people: list, from_year):
     headers = [h.format(from_year=from_year) for h, _, _ in COLUMNS]
     _header(ws, headers, [w for _, w, _ in COLUMNS])
-
-    people = order_people(people)
-    country_stats = country_stats or {}
     status_dv = DataValidation(type="list", formula1='"To read,Interesting,Contacted,Replied,Not relevant"',
                                allow_blank=True)
     ws.add_data_validation(status_dv)
@@ -137,12 +127,28 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
     status_dv.add(f"{status_col}2:{status_col}{max(2, len(people) + 1)}")    # one range: fast for long lists
     ws.auto_filter.ref = f"A1:{get_column_letter(len(COLUMNS))}{max(2, len(people) + 1)}"
 
+
+def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
+          country_stats: dict | None = None, estimate: dict | None = None, more: list | None = None) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Professors"
+    from_year = cfg.get("from_year", 2019)
+    people = order_people(people)
+    more = order_people(more or [])
+    country_stats = country_stats or {}
+    _people_sheet(ws, people, from_year)
+    # the next band: same columns; details (papers, ORCID) were read only for the best-scored
+    _people_sheet(wb.create_sheet("More candidates"), more, from_year)
+
     # By country
     wc = wb.create_sheet("By country")
     _header(wc, ["Country", "Region", "Professors", "Verified LinkedIn", "Top institutions (count)",
                  "Passed the floors", "Shown (after the cap)", "Cap per country", "Journals used",
-                 "Author lists read in full", "Found by (people who passed)"],
-            [18, 14, 11, 11, 90, 11, 11, 10, 22, 11, 40])
+                 "Author lists read in full", "Found by (people who passed)", "More candidates", "Below the line"],
+            [18, 14, 11, 11, 90, 11, 11, 10, 22, 11, 40, 11, 11])
     by_country = defaultdict(list)
     for p in people:
         by_country[(p.region, p.country, p.country_code)].append(p)
@@ -155,19 +161,21 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
     for r, ((reg, ctry, cc), lst) in enumerate(rows, 2):
         top = Counter(p.institution for p in lst).most_common(6)
         st = country_stats.get(cc) or {}
-        journals, share = st.get("journals", ""), st.get("core_share")
+        journals, share = st.get("journals", ""), st.get("anchor_core_share", st.get("core_share"))
         if journals and share is not None:
-            journals += f" ({100 * share:.0f}% of field works in core journals)"
+            journals += (f" ({100 * share:.0f}% of field works in core journals"
+                         + (", anchor topics)" if "anchor_core_share" in st else ")"))
         cap = st.get("cap")
         vals = [ctry, reg, len(lst), sum(1 for p in lst if p.linkedin_url),
                 "; ".join(f"{i} ({n})" for i, n in top),
                 st.get("passed_final", st.get("passed", "")), st.get("shown", len(lst)),
                 ("no cap" if cap == 0 else cap) if cap is not None else "", journals,
                 ("yes" if st.get("complete") else "no") if "complete" in st else "",
-                "; ".join(f"{k} {v}" for k, v in (st.get("found_by") or {}).items())]
+                "; ".join(f"{k} {v}" for k, v in (st.get("found_by") or {}).items()),
+                st.get("more", ""), st.get("below_line", "")]
         for c, v in enumerate(vals, 1):
             wc.cell(row=r, column=c, value=v).alignment = TOP
-    wc.auto_filter.ref = f"A1:K{max(2, len(rows) + 1)}"
+    wc.auto_filter.ref = f"A1:M{max(2, len(rows) + 1)}"
 
     # Institutions
     wi = wb.create_sheet("Institutions")
@@ -212,10 +220,18 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
         f"field share {cfg.get('min_field_share')}, h-index {cfg.get('min_h_index')}.",
         "",
         "How to read the columns",
-        "Supervisor score (0-100): how likely the person can supervise a PhD in your field. It adds up field "
-        "papers (topic weights count), the share of the person's main topics in the field, fit to your profile, "
-        "rank evidence (ORCID role title, else an estimate; universities of applied sciences and non-academic "
-        "employers count less), h-index and papers in the last three years. 'Why listed' gives the numbers.",
+        "Supervisor score (0-100): how likely the person can supervise a PhD in your field. Most of it is the "
+        "share of the person's main topics in the field; then rank evidence (ORCID role title, else an estimate; "
+        "universities of applied sciences and non-academic employers count less), field papers, fit to your "
+        "profile, h-index and papers in the last three years. With expanded topics, core topics count most; "
+        "adjacent and subfield topics count little, and less again for people without core-topic papers. "
+        "'Why listed' gives the numbers.",
+        f"Lists: 'Professors' shows each country's best people with a score of at least "
+        f"{float(cfg.get('min_supervisor_score', 50) or 0):g} (at most max_per_country). 'More candidates' is the "
+        f"next band (score {float((cfg.get('more_candidates') or {}).get('min_score', 35) or 0):g} and up, at most "
+        f"{int((cfg.get('more_candidates') or {}).get('max_per_country', 1000) or 0)} per country); papers and ORCID "
+        "were read only for the best-scored, so check these by hand. Everyone else is counted on 'By country' "
+        "as 'Below the line'.",
         "Found by: 'country list' = among all authors of the field's papers with an author in the country; "
         "'institution list' = among the authors at the country's most active institutions (institution database); "
         "'author profiles' = the OpenAlex profile lists a field topic and a last known institution in the country.",
@@ -239,7 +255,7 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
         "Sources: OpenAlex (CC0), ORCID public API, Wikidata. LinkedIn is not scraped.",
         "",
         "Run statistics",
-        f"Professors listed: {len(people)}",
+        f"Professors listed: {len(people)}; more candidates: {len(more)}",
         f"HTTP requests: {stats.get('requests', 0)}; served from cache: {stats.get('cache_hits', 0)}; "
         f"errors: {stats.get('errors', 0)}",
         f"OpenAlex cost of this run: ${stats.get('openalex_cost_usd', 0):.4f}"

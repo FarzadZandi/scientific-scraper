@@ -19,12 +19,14 @@ Supervisor score -> details for each country's best-scored people -> cap per cou
    on 2025-26 papers places the person there ("Institution from recent papers").
 4. Hard floors (floor_field_works, floor_field_share, floor_h_index; defaults 1, 0, 0), then the
    Supervisor score (scoring.py). min_field_works, min_field_share and min_h_index are targets: missing
-   one costs points. Topic weights (topic_weights) count in the score; floors and targets use plain counts.
+   one costs points. Topic weights and tiers (topic_weights) count in the score (core topics in full,
+   adjacent and subfield topics little); floors and targets use plain counts.
 5. Details for each country's best-scored candidates (enrich_per_country): their papers in the window,
    read with one date-sorted query per group of up to 10 authors and filtered locally (exact field-paper
    count, key paper, latest field paper, fit), and ORCID (role title, links). A rank removes a person only
    when ORCID states it and it is in exclude_ranks; an estimated rank in that list lowers the score instead.
-6. Final score, sort, cap per country after scoring (max_per_country, 0 = no cap), then institution
+6. Final score, sort; the main list per country (score >= min_supervisor_score, at most max_per_country,
+   0 = no cap), the next band for the sheet "More candidates" (more_candidates), then institution
    details, Wikidata and links for the rows shown.
 """
 from __future__ import annotations
@@ -62,8 +64,10 @@ RECENT_PLACEMENT = "Institution from recent papers"
 # Cost estimate (requests before cached answers): rough ratios, compared with the real cost at the end.
 EST_AUTHORS_PER_WORK = 1.7      # author groups per field work in a country's list
 EST_PLACED_SHARE = 0.35         # share of the listed authors placed in the country
-EST_PROFILE_SHARE = 0.35        # author-profile records per listed author
-EST_WORKS_PER_PERSON = {True: 8, False: 20}   # papers in the window per person: core / all journals
+EST_PROFILES_PER_WORK = 2.0     # author-profile records per field work in all journals (summed over batches)
+EST_WORKS_PER_PERSON = {True: 25, False: 30}  # papers read per person (all their papers in the window, any topic)
+EST_INSTITUTION_PAGES = 1.2     # pages per institution list and topic batch
+# (calibrated on the five benchmark runs of 30 Nov 2026, from the cached requests of each run)
 PRICE_USD = 0.0001              # one list, filter or group_by page
 PAPER_GROUP_AUTHORS = 10        # authors per paper query: OpenAlex slows OR-lists of more than 10 values
 PAPER_GROUP_WORKS = 1200        # expected papers per paper query (12 pages of 100)
@@ -120,6 +124,7 @@ class Professor:
     recent_works: int = 0
     details_read: bool = False
     score_parts: dict = field(default_factory=dict)
+    list_band: str = ""             # "" = main list; "More candidates" = the next band (own sheet)
 
 
 def score_order(p: Professor) -> tuple:
@@ -165,11 +170,17 @@ class Finder:
         self.batches = topic_batches(self.topic_ids, self.weight or None, OpenAlex.TOPIC_CHUNK)
         self.fit_compiled = compile_fit(cfg.get("fit_terms") or {})
         self.score_cfg = scoring.score_settings(cfg)
+        self._init_score_weights(cfg.get("topic_tier") or {})
         self.targets = {k: float(cfg.get(k) or 0) for k in ("min_field_works", "min_field_share", "min_h_index")}
         self.floors = {"field_works": float(cfg.get("floor_field_works", 1) or 0),
                        "field_share": float(cfg.get("floor_field_share", 0) or 0),
                        "h_index": float(cfg.get("floor_h_index", 0) or 0)}
         self.excluded = set(cfg.get("exclude_ranks") or [])
+        self.min_score = float(cfg.get("min_supervisor_score", 50) or 0)
+        mc = cfg.get("more_candidates") or {}
+        self.more_min = float(mc.get("min_score", 35) or 0)
+        self.more_max = max(0, int(mc.get("max_per_country", 1000) or 0))
+        self.more: list[Professor] = []
         disc = {**DISCOVERY_DEFAULTS, **(cfg.get("discovery") or {})}
         self.max_pages = max(0, int(disc.get("max_pages_per_batch") or 0))
         self.profiles_on = bool(disc.get("author_profiles", True))
@@ -245,15 +256,65 @@ class Finder:
                 hit += c
         return hit / total if total else 0.0
 
-    def _field_share_weighted(self, author: dict) -> float:
-        total = hit = 0.0
+    def _init_score_weights(self, tiers: dict):
+        """Score weight per topic: its weight ** topic_weight_power, times adjacent_factor or subfield_factor
+        for those tiers (core and hand-picked topics count in full). Per topic batch: the share of core
+        topics and the mean score weight of its core and of its other topics."""
+        s = self.score_cfg
+        mult = {"adjacent": s["adjacent_factor"], "subfield": s["subfield_factor"]}
+        self.core_topic: dict[str, bool] = {}
+        self.sw: dict[str, float] = {}
+        for t in self.topic_ids:
+            tier = str(tiers.get(t) or "core").strip().lower()
+            self.core_topic[t] = tier not in mult
+            self.sw[t] = self.weight.get(t, 1.0) ** s["topic_weight_power"] * mult.get(tier, 1.0)
+        self.tiered = not all(self.core_topic.values())
+        # author profiles: core topics only. A profile without a core topic scores low (tested: no main-list
+        # row and no benchmark professor lost), and profile pages are the biggest part of the cost.
+        core_ids = [t for t in self.topic_ids if self.core_topic[t]]
+        self.profile_batches = (topic_batches(core_ids, self.weight or None, OpenAlex.TOPIC_CHUNK)
+                                if self.tiered and core_ids else self.batches)
+        self.batch_parts = []
+        for tids, _w in self.batches:
+            n = len(tids) or 1
+            self.batch_parts.append((sum(1 for t in tids if self.core_topic.get(t, True)) / n,
+                                     sum(self.sw.get(t, 1.0) for t in tids if self.core_topic.get(t, True)) / n,
+                                     sum(self.sw.get(t, 1.0) for t in tids if not self.core_topic.get(t, True)) / n))
+
+    def _anchor_topics(self) -> list[str]:
+        """With topic tiers: the core topics with the top weight (at most 10), the centre of the field."""
+        if not self.tiered:
+            return []
+        core = [t for t in self.topic_ids if self.core_topic.get(t)]
+        if not core:
+            return []
+        top = max(self.weight.get(t, 1.0) for t in core)
+        return sorted((t for t in core if self.weight.get(t, 1.0) >= top - 0.05),
+                      key=lambda t: (-self.weight.get(t, 1.0), t))[:10]
+
+    def _weighted(self, core_fw: float, sw_core: float, sw_other: float) -> float:
+        """Score-weighted value: related-topic work counts only no_core_factor for people with no core work."""
+        nc = 1.0 if core_fw >= 0.5 or not self.tiered else self.score_cfg["no_core_factor"]
+        return sw_core + nc * sw_other
+
+    def _profile_parts(self, author: dict) -> tuple[float, float, float, float]:
+        """Profile topic counts: (core field topics, score-weighted core, score-weighted other, all topics)."""
+        total = core = swc = swo = 0.0
         for t in author.get("topics") or []:
             c = int(t.get("count") or 0)
             total += c
             tid = short_id(t.get("id"))
             if tid in self.topic_set:
-                hit += c * self.weight.get(tid, 1.0)
-        return hit / total if total else 0.0
+                if self.core_topic.get(tid, True):
+                    core += c
+                    swc += c * self.sw.get(tid, 1.0)
+                else:
+                    swo += c * self.sw.get(tid, 1.0)
+        return core, swc, swo, total
+
+    def _field_share_weighted(self, author: dict, core_fw: float = 1.0) -> float:
+        _c, swc, swo, total = self._profile_parts(author)
+        return self._weighted(core_fw, swc, swo) / total if total else 0.0
 
     def _field_themes(self, author: dict) -> str:
         groups = []
@@ -338,24 +399,23 @@ class Finder:
         y1 = int(self.cfg["to_year"])
         return sum(c["works_count"] for c in a.get("counts_by_year") or [] if y1 - 2 <= c["year"] <= y1)
 
-    def _profile_estimate(self, a: dict, core: bool, cc: str) -> tuple[int, float]:
+    def _profile_estimate(self, a: dict, core: bool, cc: str) -> tuple[int, float, float, float]:
         """Field papers in the window for a person found only through the author profile: the profile's
         field-topic counts (all years, all journals) scaled to the window. The count passes the floor when
         the profile shows field work in the window; the weighted value for the score is also scaled, with
         core journals, to the country's share of field works in core journals. Reading the person's papers
-        replaces both with exact counts."""
-        fw = wfw = 0.0
+        replaces both with exact counts. Returns (count, core-topic count, score-weighted core, other)."""
+        fw = 0.0
+        cf, swc, swo, _total = self._profile_parts(a)
         for t in a.get("topics") or []:
-            tid = short_id(t.get("id"))
-            if tid in self.topic_set:
+            if short_id(t.get("id")) in self.topic_set:
                 fw += int(t.get("count") or 0)
-                wfw += int(t.get("count") or 0) * self.weight.get(tid, 1.0)
         works = int(a.get("works_count") or 0)
         f = min(1.0, self._window_works(a) / works) if works else 0.0
-        fw, wfw = fw * f, wfw * f
+        fw, cf, swc, swo = fw * f, cf * f, swc * f, swo * f
         if core:
-            wfw *= self.core_share.get(cc, 1.0)
-        return (max(1, int(fw + 0.5)) if fw >= 0.5 else 0), wfw
+            swc, swo = swc * self.core_share.get(cc, 1.0), swo * self.core_share.get(cc, 1.0)
+        return (max(1, int(fw + 0.5)) if fw >= 0.5 else 0), cf, swc, swo
 
     def _score(self, p: Professor):
         x = {"wfw": p.field_works_weighted, "fw": p.field_works, "estimated": p.field_works_estimated,
@@ -364,7 +424,9 @@ class Finder:
              "role_class": classify_role(p.role_title) if p.role_title else "",
              "inst_type": RAW_TYPE.get(p.institution_type, p.institution_type), "inst_name": p.institution,
              "h": p.h_index, "recent": p.recent_works, "recent_years": self.recent_label,
-             "targets": self.targets, "excluded": self.excluded, "institution_note": p.institution_source}
+             "targets": self.targets, "excluded": self.excluded, "institution_note": p.institution_source,
+             "papers_none": getattr(p, "_papers_none", False),
+             "no_core": self.tiered and getattr(p, "_core_fw", 1.0) < 0.5}
         p.supervisor_score, p.score_parts, penalties = scoring.supervisor_score(x, self.score_cfg)
         p.why_listed = scoring.why_listed(x, penalties)
 
@@ -401,14 +463,28 @@ class Finder:
                 all_counts = self.oa.country_work_counts(self.batches, y0, y1, False)
         except BudgetExhausted as exc:
             self._stopped(exc)
-        thr = float(cfg.get("auto_core_min_share", 0.15) or 0)
+        # With expanded topics the journal choice looks at the field's anchor topics (the core topics with
+        # the top weight): related topics often sit in core journals when the field itself does not.
+        anchor = self._anchor_topics() if mode == "auto" else []
+        anchor_core: dict = {}
+        anchor_all: dict = {}
+        if anchor and not self.budget_hit:
+            try:
+                anchor_core = self.oa.country_work_counts([(anchor, 1.0)], y0, y1, True)
+                anchor_all = self.oa.country_work_counts([(anchor, 1.0)], y0, y1, False)
+            except BudgetExhausted as exc:
+                self._stopped(exc)
+        thr = float(cfg.get("auto_core_min_share", 0.25) or 0)
         volumes = {}
         for _g, cc, _cap in plan:
             c = sum(core_counts.get(cc) or [0] * nb)
             a = sum(all_counts.get(cc) or [0] * nb)
             share = c / a if a else None
+            decide = share
+            if anchor and (anchor_all.get(cc) or [0])[0]:
+                decide = (anchor_core.get(cc) or [0])[0] / anchor_all[cc][0]
             if mode == "auto":
-                use_core = share is None or share >= thr
+                use_core = decide is None or decide >= thr
             else:
                 use_core = bool(mode)
             self.journals[cc] = use_core
@@ -416,13 +492,16 @@ class Finder:
             volumes[cc] = (core_counts if use_core else all_counts).get(cc) or [0] * nb
             st = self.country_stats.setdefault(cc, {"country": countries.name(cc)})
             st.update(journals="core" if use_core else "all", core_share=share, field_works=sum(volumes[cc]))
+            if anchor:
+                st["anchor_core_share"] = decide
         if mode == "auto":
-            picks = ", ".join(f"{cc} {'core' if self.journals[cc] else 'all'}"
-                              + (f" ({100 * self.core_share[cc]:.0f}% core)" if all_counts.get(cc) else "")
-                              for _g, cc, _c in plan)
+            def pct(cc):
+                v = self.country_stats[cc].get("anchor_core_share", self.country_stats[cc].get("core_share"))
+                return f" ({100 * v:.0f}% core)" if v is not None else ""
+            picks = ", ".join(f"{cc} {'core' if self.journals[cc] else 'all'}{pct(cc)}" for _g, cc, _c in plan)
             self.log(f"Journals (auto, core journals when they hold at least {100 * thr:.0f}% of the field's "
-                     f"works): {picks}")
-        self.cost_estimate = self._estimate(plan, volumes)
+                     f"works" + (f" in its anchor topics {', '.join(anchor)}" if anchor else "") + f"): {picks}")
+        self.cost_estimate = self._estimate(plan, volumes, {cc: all_counts.get(cc) or volumes[cc] for cc in volumes})
         e = self.cost_estimate["usd"]
         left = self.http.openalex_remaining_usd
         self.log(f"Estimated OpenAlex cost of this run: up to about ${e['total']:.2f} before cached answers "
@@ -433,8 +512,11 @@ class Finder:
             self.log("This may be more than today's budget. The run stops cleanly when the budget runs out; "
                      "run it again tomorrow to finish from the cache.")
 
-    def _estimate(self, plan, volumes) -> dict:
+    def _estimate(self, plan, volumes, all_volumes: dict | None = None) -> dict:
+        """Requests a run will make before cached answers, per part. Author profiles do not depend on the
+        journals, so they are estimated from the field's works in all journals."""
         key = bool(self.oa.api_key)
+        all_volumes = all_volumes or volumes
         req = {"lists": 2 * len(self.batches), "records": 0, "profiles": 0, "papers": 0, "other": 0}
         for _g, cc, cap in plan:
             w = volumes.get(cc) or []
@@ -444,16 +526,19 @@ class Finder:
             else:
                 req["lists"] += len(groups)
                 groups = [min(g, 200) for g in groups]
+            if self.inst_mode == "always" or (self.inst_mode == "auto" and not key):
+                req["lists"] += math.ceil(self.inst_per_country * len(w) * EST_INSTITUTION_PAGES)
             distinct = sum(groups) * (0.8 if len(groups) > 1 else 1.0)
             req["records"] += math.ceil(distinct * (0.4 if self.lookup_min > 1 else 1.0) / 100)
             if self.profiles_on:
-                req["profiles"] += (sum(max(1, math.ceil(EST_PROFILE_SHARE * g / 100)) for g in groups) if key
-                                    else len(groups))
+                wa = [x * bp[0] for x, bp in zip(all_volumes.get(cc) or w, self.batch_parts)]   # core topics only
+                req["profiles"] += (max(len(self.profile_batches), math.ceil(EST_PROFILES_PER_WORK * sum(wa) / 100))
+                                    if key else len(self.profile_batches))
             cands = EST_PLACED_SHARE * distinct
             e = min(cands, self.enrich_count(cap))
             per_group = math.ceil(PAPER_GROUP_AUTHORS * EST_WORKS_PER_PERSON[self.journals.get(cc, True)] / 100)
             req["papers"] += math.ceil(e / PAPER_GROUP_AUTHORS) * max(1, per_group)
-            req["other"] += math.ceil(min(cands, cap or cands) / 100)
+            req["other"] += math.ceil(min(cands, (cap + self.more_max) if cap else cands) / 100)
         usd = {k: v * PRICE_USD for k, v in req.items()}
         usd["total"] = sum(usd.values())
         return {"requests": req, "usd": usd}
@@ -541,7 +626,7 @@ class Finder:
             st["institution_lists"] = len(insts)
         profile_ids: set[str] = set()
         if self.profiles_on:
-            for tids, _w in self.batches:
+            for tids, _w in self.profile_batches:
                 recs, _ok, pages = self.oa.profile_authors(tids, cc, self.profile_min_works, self.max_pages)
                 st["pages"] += pages
                 for a in recs:
@@ -582,23 +667,29 @@ class Finder:
             row = counts.get(aid)
             if row and sum(row):
                 fw = sum(row)
-                wfw = sum(c * w for c, (_t, w) in zip(row, self.batches))
+                cf = sum(c * bp[0] for c, bp in zip(row, self.batch_parts))
+                swc = sum(c * bp[1] for c, bp in zip(row, self.batch_parts))
+                swo = sum(c * bp[2] for c, bp in zip(row, self.batch_parts))
                 est = False
             else:
-                fw, wfw = self._profile_estimate(a, core, cc)
+                fw, cf, swc, swo = self._profile_estimate(a, core, cc)
                 est = True
+            wfw = self._weighted(cf, swc, swo)
             share = self._field_share(a)
             h = int((a.get("summary_stats") or {}).get("h_index") or 0)
             if fw < floor_fw or share < self.floors["field_share"] or h < self.floors["h_index"]:
                 self._w(aid, f"{cc}: below a floor (field works {fw}, share {share:.2f}, h-index {h})")
                 continue
-            p = self._make(aid, a, inst, note, group, cc, fw, wfw, est, share, self._field_share_weighted(a),
+            p = self._make(aid, a, inst, note, group, cc, fw, wfw, est, share, self._field_share_weighted(a, cf),
                            found[aid])
+            p._core_fw = cf
+            p._prof_parts = self._profile_parts(a)[1:]
+            p._batch_counts = list(row) if row and sum(row) else None
             self._score(p)
             cands.append(p)
         self._prune_records()
         cands.sort(key=score_order)
-        keep = cands if cap <= 0 else cands[: max(self.enrich_count(cap), int(math.ceil(cap * 1.5)))]
+        keep = cands if cap <= 0 else cands[: max(self.enrich_count(cap), int(math.ceil(cap * 1.5))) + self.more_max]
         for pos, p in enumerate(cands, 1):
             if p.openalex_id in self.watch:
                 self._w(p.openalex_id, f"{cc}: placed at {p.institution}, first score {p.supervisor_score} "
@@ -653,10 +744,21 @@ class Finder:
     def _apply_papers(self, p: Professor, works: list[dict]):
         fieldw = [w for w in works if short_id((w.get("primary_topic") or {}).get("id")) in self.topic_set]
         fw = len(fieldw)
-        wfw = sum(self.weight.get(short_id((w.get("primary_topic") or {}).get("id")), 1.0) for w in fieldw)
-        if p.field_works_estimated or fw >= p.field_works:
-            p.field_works, p.field_works_weighted = fw, round(wfw, 2)
+        tids = [short_id((w.get("primary_topic") or {}).get("id")) for w in fieldw]
+        cf = sum(1 for t in tids if self.core_topic.get(t, True))
+        swc = sum(self.sw.get(t, 1.0) for t in tids if self.core_topic.get(t, True))
+        swo = sum(self.sw.get(t, 1.0) for t in tids if not self.core_topic.get(t, True))
+        if p.field_works_estimated and not fw:
+            # found through the profile, but no paper in the window has a field topic as main topic:
+            # keep the profile estimate (and say so) rather than dropping a person the profile shows in the field
+            p._papers_none = True
+        elif p.field_works_estimated or fw >= p.field_works:
+            p.field_works, p.field_works_weighted = fw, round(self._weighted(cf, swc, swo), 2)
             p.field_works_estimated = False
+            p._core_fw = cf
+            pp = getattr(p, "_prof_parts", None)
+            if pp and pp[2]:
+                p.field_share_weighted = round(self._weighted(cf, pp[0], pp[1]) / pp[2], 3)
         if fieldw:
             p.key_paper = _paper(max(fieldw, key=lambda w: (w.get("cited_by_count") or 0, publication_order(w))))
             if (self.cfg.get("enrich") or {}).get("latest_paper", True):
@@ -744,25 +846,39 @@ class Finder:
                     excluded += 1
                     self._w(p.openalex_id, f"{cc}: removed, ORCID rank {p.rank}")
                     continue
-                if getattr(p, "_papers_read", False) and p.field_works < self.floors["field_works"]:
-                    dropped += 1
-                    self._w(p.openalex_id, f"{cc}: removed, no field papers once the papers were read")
-                    continue
+                if getattr(p, "_papers_none", False):
+                    dropped += 1        # kept with the profile estimate; counted for the log
+                    self._w(p.openalex_id, f"{cc}: papers read, none with a field topic as main topic; "
+                                           "kept with the profile estimate")
                 self._score(p)
                 final.append(p)
             final.sort(key=score_order)
+            everyone = final
+            final = [p for p in everyone if p.supervisor_score >= self.min_score]
             if cap > 0:
                 read = [p for p in final if p.details_read]
                 final = sorted((read + [p for p in final if not p.details_read])[:cap], key=score_order)
+            main = {id(p) for p in final}
+            more = [p for p in everyone if id(p) not in main and p.supervisor_score >= self.more_min][:self.more_max]
+            for p in more:
+                p.list_band = "More candidates"
+            self.more.extend(more)
             for pos, p in enumerate(final, 1):
                 self._w(p.openalex_id, f"{cc}: listed #{pos} of {len(final)}, score {p.supervisor_score}")
-            st.update(excluded=excluded, dropped_after_papers=dropped, shown=len(final),
-                      passed_final=st.get("passed", 0) - excluded - dropped)
+            for pos, p in enumerate(more, len(final) + 1):
+                self._w(p.openalex_id, f"{cc}: in 'More candidates' (#{pos} of the country), score {p.supervisor_score}")
+            below = [p for p in everyone if id(p) not in main and p.list_band != "More candidates"]
+            for p in below:
+                self._w(p.openalex_id, f"{cc}: below the line, score {p.supervisor_score}")
+            st.update(excluded=excluded, profile_only_after_papers=dropped, shown=len(final), more=len(more),
+                      below_line=len(below), passed_final=st.get("passed", 0) - excluded)
             self.log(f"{countries.name(cc)}: {len(final):,} listed"
-                     + (f" (cap {cap})" if cap > 0 else " (no cap)")
+                     + (f" (score {self.min_score:g}+, cap {cap})" if cap > 0 else f" (score {self.min_score:g}+, no cap)")
+                     + (f", {len(more):,} more candidates" if more else "")
                      + f" of {st.get('passed', 0):,} who passed the floors"
                      + (f"; {excluded} removed by an ORCID rank in exclude_ranks" if excluded else "")
-                     + (f"; {dropped} without field papers once their papers were read" if dropped else ""))
+                     + (f"; {dropped} kept from the profile though none of their papers read had a field "
+                        "main topic" if dropped else ""))
             shown_all.extend(final)
         return shown_all
 
@@ -872,7 +988,8 @@ class Finder:
             return []
         self._enrich(kept)
         people = self._finalise(kept)
-        self._decorate(people)
+        self._decorate(people + self.more)
+        self.more = order_people(self.more)
         spent = float(self.http.stats.get("openalex_cost_usd", 0) or 0)
         est = (self.cost_estimate.get("usd") or {}).get("total")
         if est is not None:

@@ -51,7 +51,8 @@ def cmd_run(cfg, args, log):
             for group in groups
         ]}
     if getattr(args, "no_cap", False):
-        cfg = {**cfg, "country_groups": [{**group, "max_per_country": 0} for group in cfg["country_groups"]]}
+        cfg = {**cfg, "country_groups": [{**group, "max_per_country": 0} for group in cfg["country_groups"]],
+               "min_supervisor_score": 0, "more_candidates": {"max_per_country": 0}}
         log("No cap: every person who passes the floors is listed, best Supervisor score first.")
     finder = Finder(cfg, log=log)
     if finder.oa.api_key:
@@ -72,11 +73,12 @@ def cmd_run(cfg, args, log):
     name = f"Professors_{stamp}" + (f"_{tag}" if tag else "")
     out_dir = Path(cfg["output_dir"])
     xlsx = excel.write(people, cfg, out_dir / f"{name}.xlsx", finder.http.stats, finder.notes,
-                       country_stats=finder.country_stats, estimate=finder.cost_estimate)
-    (out_dir / f"{name}.json").write_text(
-        json.dumps(to_dicts(people), ensure_ascii=False, indent=1), encoding="utf-8")
+                       country_stats=finder.country_stats, estimate=finder.cost_estimate, more=finder.more)
+    (out_dir / f"{name}.json").write_text(       # main list first, then 'More candidates' (field list_band)
+        json.dumps(to_dicts(people) + to_dicts(finder.more), ensure_ascii=False, indent=1), encoding="utf-8")
     s = finder.http.stats
-    log(f"Done: {len(people)} professors -> {xlsx}")
+    log(f"Done: {len(people)} professors" + (f" and {len(finder.more)} more candidates" if finder.more else "")
+        + f" -> {xlsx}")
     log(f"Requests {s['requests']}, from cache {s['cache_hits']}, errors {s['errors']}, "
         f"OpenAlex cost ${s['openalex_cost_usd']:.4f}"
         + (f", budget left ${finder.http.openalex_remaining_usd:.4f}" if finder.http.openalex_remaining_usd is not None else ""))

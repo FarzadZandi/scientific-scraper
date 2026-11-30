@@ -150,6 +150,14 @@ bc = [c.value for c in wb["By country"][1]]
 assert "Passed the floors" in bc and "Shown (after the cap)" in bc
 row = [c.value for c in wb["By country"][2]]
 assert row[bc.index("Passed the floors")] == 4 and row[bc.index("Shown (after the cap)")] == 3
+# a first paper 45+ years ago: likely retired (an estimate, so it costs points; ORCID wins)
+from professor_finder import scoring  # noqa: E402
+assert scoring.seniority("", 40, 1970, 300)[0] == "Likely emeritus (est.)"
+assert scoring.seniority("Professor of History", 40, 1970, 300)[0] == "Professor"
+_s, _parts, _pen = scoring.supervisor_score({"rank": "Likely emeritus (est.)", "rank_source": "Estimated from publication record",
+                                             "excluded": ["Emeritus / retired"], "share_w": 1, "wfw": 20, "h": 40},
+                                            scoring.score_settings({}))
+assert _pen == ["estimated rank Likely emeritus (est.)"], _pen
 print("part 1 OK")
 
 
@@ -357,7 +365,8 @@ for n in range(4):
 w.roles = {"0000-0000-0000-0001": "Professor of Entrepreneurship", "0000-0000-0000-0002": "PhD candidate"}
 
 
-def world_finder(extra: str = "", countries=("DE", "AT"), cap=0, key="test-key", cost=0.0001, weights=None, world=None):
+def world_finder(extra: str = "", countries=("DE", "AT"), cap=0, key="test-key", cost=0.0001, weights=None, world=None,
+                 tiers=None, bands=False):
     world = world or w
     d = Path(tempfile.mkdtemp(dir=tmp))
     (d / "professors_config.yaml").write_text(
@@ -369,6 +378,10 @@ def world_finder(extra: str = "", countries=("DE", "AT"), cap=0, key="test-key",
     c["track_new"] = False
     if weights:
         c["topic_weight"] = weights
+    if tiers:
+        c["topic_tier"] = tiers
+    if not bands:                                   # most checks look at everyone who passed the floors
+        c["min_supervisor_score"], c["more_candidates"] = 0, {"max_per_country": 0}
     lines = []
     fi = use(Finder(c, log=lambda m: (lines.append(m), print(m))), WorldHttp(world, c["cache_dir"], "test", cost=cost))
     return fi, c, lines
@@ -452,15 +465,19 @@ print("2d OK: auto journals")
 # ---------------------------------------------------------------- 2e. topic weights: score weighted, floors plain
 weights = {t: 1.0 for t in F}
 weights[F[0]] = 0.5
-fi, c, _ = world_finder("core_journals_only: false\n", countries=("DE",), weights=weights)
+fi, c, _ = world_finder("core_journals_only: false\nsupervisor_score:\n  topic_weight_power: 1\n", countries=("DE",),
+                        weights=weights)
 assert fi.batches[0][1] == 1.0 and abs(fi.batches[-1][1] - 0.75) < 1e-9, fi.batches   # F[0] sorted into the last batch
 got = by_name(fi.run())
 pp = got["Paula Professor"]
 assert pp.field_works == 4 and abs(pp.field_works_weighted - 3.0) < 1e-9, (pp.field_works, pp.field_works_weighted)
-assert "(3.0 weighted)" in pp.why_listed
+assert "(3.0 after topic weights)" in pp.why_listed
 fi2, _c, _ = world_finder("core_journals_only: false\n", countries=("DE",))
 plain = by_name(fi2.run())["Paula Professor"]
 assert plain.supervisor_score >= pp.supervisor_score and plain.field_works_weighted == 4
+fi3, _c, _ = world_finder("core_journals_only: false\n", countries=("DE",), weights=weights)    # default power 4
+p4 = by_name(fi3.run())["Paula Professor"]
+assert p4.field_works == 4 and abs(p4.field_works_weighted - (2 + 2 * 0.5 ** 4)) < 0.01, p4.field_works_weighted
 print("2e OK: topic weights")
 
 # ---------------------------------------------------------------- 2f. no key: first page, institution lists
@@ -562,8 +579,67 @@ hanna = got["Hanna Humanist"]                       # her papers are not in core
 assert hanna.field_works_estimated and hanna.field_works >= 1 and "estimated from the OpenAlex profile" in hanna.why_listed
 assert fi.core_share["DE"] == 1.0 and hanna.field_works_weighted == hanna.field_works   # every DE field work is core here
 fi, c, log = world_finder("core_journals_only: true\n", countries=("DE",))
-assert "Hanna Humanist" not in by_name(fi.run()), "once her papers are read: no core-journal field papers"
+hanna = by_name(fi.run())["Hanna Humanist"]
+assert hanna.field_works_estimated and "none of the papers read had a field topic" in hanna.why_listed, \
+    "papers read without a field paper: kept with the profile estimate, not removed"
+assert fi.country_stats["DE"]["profile_only_after_papers"] == 1
 print("2l OK: profile estimates")
+
+# ---------------------------------------------------------------- 2m. topic tiers in the score
+tiers = {t: "core" for t in F}
+tiers[F[2]] = "adjacent"                            # Max Mover and Hanna Humanist work only on F[2]
+fi, c, log = world_finder("core_journals_only: false\n", countries=("DE",), weights={t: 1.0 for t in F}, tiers=tiers)
+got = by_name(fi.run())
+mover = got["Max Mover"]
+assert mover.field_works == 2, "floors and counts use every topic"
+assert abs(mover.field_works_weighted - 2 * 0.25 * 0.4) < 0.01, mover.field_works_weighted
+assert "no core-topic papers" in mover.why_listed and "no core-topic papers" not in got["Paula Professor"].why_listed
+fi2, c, log = world_finder("core_journals_only: false\n", countries=("DE",), weights={t: 1.0 for t in F})
+got2 = by_name(fi2.run())
+mover_core = got2["Max Mover"]
+assert mover_core.supervisor_score > mover.supervisor_score and mover_core.field_works_weighted == 2
+assert got2["Paula Professor"].supervisor_score == got["Paula Professor"].supervisor_score
+print("2m OK: topic tiers")
+
+# ---------------------------------------------------------------- 2n. auto journals look at the anchor topics
+w2 = World()
+w2.add_inst("I7", "University of Bologna", "IT")
+w2.add_author("A20", "Carla Core", ["I7"], 12, 40, [(F[0], 9)], aff=[("I7", [2024, 2025, 2026])])
+w2.add_author("A21", "Adam Adjacent", ["I7"], 12, 40, [(F[2], 9)], aff=[("I7", [2024, 2025, 2026])])
+for n in range(3):
+    w2.add_work(f"W9{n}", f"Charter {n}", f"2024-0{n + 1}-01", F[0], [("A20", "I7")], core=False)   # the field: other journals
+    w2.add_work(f"W95{n}", f"Archaeology {n}", f"2024-0{n + 1}-01", F[2], [("A21", "I7")], core=True)
+wts = {t: 1.0 for t in F}
+wts[F[2]] = 0.6                                     # an adjacent topic: lower weight
+fi, c, log = world_finder("core_journals_only: auto\nauto_core_min_share: 0.5\n", countries=("IT",), weights=wts, world=w2)
+fi.run()
+assert fi.journals == {"IT": True}, "without tiers: 3 of 6 field works in core journals"
+fi, c, log = world_finder("core_journals_only: auto\nauto_core_min_share: 0.5\n", countries=("IT",), weights=wts, world=w2,
+                          tiers={**{t: "core" for t in F}, F[2]: "adjacent"})
+got = by_name(fi.run())
+assert fi.journals == {"IT": False} and "Carla Core" in got, (fi.journals, list(got))
+assert any("in its anchor topics" in m for m in log)
+print("2n OK: auto journals on the anchor topics")
+
+# ---------------------------------------------------------------- 2o. main list, 'More candidates', below the line
+fi, c, log = world_finder("core_journals_only: false\nmin_supervisor_score: 40\nmore_candidates:\n  min_score: 20\n"
+                          "  max_per_country: 1\n", countries=("DE",), cap=3, bands=True)
+people = fi.run()
+st = fi.country_stats["DE"]
+assert all(p.supervisor_score >= 40 for p in people) and len(people) <= 3
+assert len(fi.more) == 1 and fi.more[0].list_band == "More candidates" and fi.more[0].supervisor_score >= 20
+assert st["shown"] == len(people) and st["more"] == 1 and st["shown"] + st["more"] + st["below_line"] == st["passed_final"]
+assert max(p.supervisor_score for p in fi.more) <= min(p.supervisor_score for p in people) or \
+    not fi.more[0].details_read, "the band continues below the main list"
+x = Path(tempfile.mkdtemp(dir=tmp)) / "bands.xlsx"
+excel.write(people, c, x, fi.http.stats, fi.notes, country_stats=fi.country_stats, estimate=fi.cost_estimate, more=fi.more)
+wb = load_workbook(x)
+assert wb.sheetnames[:2] == ["Professors", "More candidates"] and wb["More candidates"].max_row == 2
+bc = [cell.value for cell in wb["By country"][1]]
+assert "More candidates" in bc and "Below the line" in bc
+dump = to_dicts(people) + to_dicts(fi.more)
+assert dump[-1]["list_band"] == "More candidates" and dump[0]["list_band"] == ""
+print("2o OK: list bands")
 
 print("OK")
 shutil.rmtree(tmp, ignore_errors=True)

@@ -16,9 +16,12 @@ topics: []
 fit_terms: {}
 # true: CWTS core journals only (removes most predatory and local outlets). false: all journals
 # (history and similar fields need this). auto: decided per country, all journals when core journals
-# hold less than auto_core_min_share of the field's works there. The "By country" sheet shows the choice.
+# hold less than auto_core_min_share of the field's works there (with expanded topics: of the works in
+# the field's anchor topics, the core topics with the top weight). The "By country" sheet shows the choice.
+# 0.25 keeps management-type fields on core journals (35-65% in most of Europe) and history-type fields
+# on all journals (5-20%).
 core_journals_only: true
-auto_core_min_share: 0.15
+auto_core_min_share: 0.25
 from_year: 2019
 # auto uses the current year.
 to_year: auto
@@ -29,8 +32,16 @@ country_groups:
                 "HR", "EE", "LV", "LT", "RO", "BG", "GR", "CY", "MT", "LI", "RS",
                 "BA", "ME", "MK", "AL", "UA", "MD", "TR", "AD", "AM", "AZ", "GE",
                 "XK", "MC", "SM"]
-    # Rows per country, after sorting by Supervisor score. 0 = no limit.
+    # Rows per country on the main sheet, after sorting by Supervisor score. 0 = no limit.
     max_per_country: 300
+
+# The main sheet lists people with at least this Supervisor score (and at most max_per_country).
+min_supervisor_score: 50
+# The next band goes on the sheet "More candidates" (0 rows = no such sheet). Everyone else is only
+# counted on "By country" as "Below the line".
+more_candidates:
+  min_score: 35
+  max_per_country: 1000
 
 # Who is listed. Hard floors: a person below one of these is never listed.
 floor_field_works: 1
@@ -42,15 +53,25 @@ min_field_works: 3
 min_field_share: 0.15
 min_h_index: 6
 # A rank removes a person only when ORCID states it. An estimated rank in this list, such as
-# "Early career (est.)", lowers the Supervisor score instead (estimated_excluded_penalty).
+# "Early career (est.)", lowers the Supervisor score instead (estimated_excluded_penalty). A first paper
+# 45 or more years ago gives the estimate "Likely emeritus (est.)", which counts as "Emeritus / retired".
 exclude_ranks: ["PhD candidate", "Early career (est.)", "Emeritus / retired"]
 
 # Supervisor score (0-100), the order of each country's list. Points per part (rescaled to 100; fit
 # is left out when no fit_terms are set), the values that earn full marks, and the penalties.
+# The defaults were tested on the benchmark: the share of a person's work in the field ranks senior
+# people better than paper counts, which favour prolific co-authors.
 supervisor_score:
-  weights: {field_works: 30, field_share: 15, fit: 10, rank: 20, h_index: 15, recent: 10}
+  weights: {field_works: 10, field_share: 50, fit: 10, rank: 20, h_index: 10, recent: 10}
   field_works_full: 20          # weighted field papers in the window
   field_share_full: 0.6         # share of the person's main OpenAlex topics that are field topics
+  # Expanded topics (topic_weights with tiers): every topic is used to find people, but in the score a
+  # topic counts weight ** topic_weight_power; adjacent and subfield topics count only adjacent_factor /
+  # subfield_factor of that, and only no_core_factor of it again for people without core-topic papers.
+  topic_weight_power: 4
+  adjacent_factor: 0.25
+  subfield_factor: 0.15
+  no_core_factor: 0.4
   h_index_full: 30
   recent_full: 6                # papers in the last three years
   target_penalty: 5
@@ -61,7 +82,8 @@ discovery:
   # With an OpenAlex key every page of each author list is read. 0 = no limit.
   max_pages_per_batch: 0
   # Also take authors whose OpenAlex profile lists a field topic and whose last known institution is
-  # in the country. This finds people whose papers carry no affiliation.
+  # in the country. This finds people whose papers carry no affiliation. With expanded topics only the
+  # core topics are used here (a profile without a core topic scores low anyway).
   author_profiles: true
   author_profiles_min_works: 3
   # Authors at each country's most active institutions (needs build_institution_db.bat with the same

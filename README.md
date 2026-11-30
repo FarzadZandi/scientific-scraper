@@ -35,29 +35,35 @@ Output: `Professors\output\Professors_<date>.xlsx`. The sheet "Read me" explains
 How it works: the tool collects wide, then scores and ranks.
 - **Collect.** For each country OpenAlex lists every author of recent papers in your topics with an
   author there (with a free key every page is read; without one only the 200 most active authors per
-  batch of topics). It also takes authors whose OpenAlex profile lists one of your topics and whose last
-  known institution is in the country, and, when the institution database exists and a list could not be
+  batch of topics). It also takes authors whose OpenAlex profile lists one of your topics (with expanded
+  topics: a core topic) and whose last known institution is in the country, and, when the institution database exists and a list could not be
   read in full, the authors at the country's most active institutions. "Found by" says which list.
 - **Place.** Each person is listed at their current institution in the country. If OpenAlex only knows a
   last institution abroad but their 2025-26 papers name an institution in the country, they are listed
   there with the note "Institution from recent papers".
-- **Score.** The Supervisor score (0-100) adds up field papers (topic weights from `expand_field.bat`
-  count), the share of the person's main topics in the field, fit to your keywords, rank evidence (ORCID
-  role title, else an estimate; universities of applied sciences count less), h-index and recent papers.
-  "Why listed" shows the numbers. Each country's list is sorted by this score.
+- **Score.** The Supervisor score (0-100) is mostly the share of the person's main topics in the field,
+  then rank evidence (ORCID role title, else an estimate; universities of applied sciences count less),
+  field papers, fit to your keywords, h-index and recent papers. With expanded topics from
+  `expand_field.bat` every topic finds people, but core topics carry the score: adjacent and subfield
+  topics count little, and less again for people without a single core-topic paper. A first paper 45 or
+  more years ago gives the estimate "Likely emeritus". "Why listed" shows the numbers. Each country's
+  list is sorted by this score.
 - **Floors and targets.** Only the floors remove people (`floor_field_works: 1`, `floor_field_share: 0`,
   `floor_h_index: 0`). `min_field_works`, `min_field_share` and `min_h_index` are targets: missing one
   lowers the score. A rank removes a person only when ORCID states it (`exclude_ranks`).
-- **Details and cap.** For each country's best-scored people the tool reads their papers (key paper,
-  latest field paper, exact count) and ORCID; Wikidata adds links. `max_per_country` (default 300, 0 =
-  no limit) then keeps the best scores; the sheet "By country" shows how many passed and how many are
-  shown, and which journals were used.
+- **Details and lists.** For each country's best-scored people the tool reads their papers (key paper,
+  latest field paper, exact count) and ORCID; Wikidata adds links. The sheet "Professors" shows people
+  with a score of at least `min_supervisor_score` (default 50), at most `max_per_country` (default 300,
+  0 = no limit). The sheet "More candidates" holds the next band (`more_candidates`: score 35 and up, at
+  most 1,000 per country). "By country" counts both and everyone "below the line", and shows the journals.
 - **Journals.** `core_journals_only: true` keeps CWTS core journals, `false` uses all journals (needed for
-  history and similar fields), `auto` decides per country.
+  history and similar fields), `auto` decides per country: all journals when core journals hold less than
+  25% of the field's works there (with expanded topics: of the works in the top-weight core topics).
 
-Before it starts, every run logs its estimated OpenAlex cost. With `max_run_cost_usd` it stops cleanly at
-that amount; it always stops cleanly when the daily budget is used up. Run it again to continue:
-everything already fetched is cached and free.
+Before it starts, every run logs its estimated OpenAlex cost (an upper estimate). A full Europe run with
+expanded topics needs about one to one and a half days of the free OpenAlex allowance ($1 a day with a
+free key). With `max_run_cost_usd` it stops cleanly at that amount; it always stops cleanly when the daily
+allowance is used up. Run it again the next day to continue: everything already fetched is cached and free.
 
 LinkedIn is never scraped, because its terms forbid it. "Profile" in the LinkedIn column is a verified
 URL; "Search" opens a LinkedIn people search for the name and institution (sign in first). To find
