@@ -1,33 +1,398 @@
 {
-  "groups": {
-    "de": [
-      {"key": "https://openalex.org/I62916508", "key_display_name": "Technical University of Munich", "count": 120},
-      {"key": "https://openalex.org/I8204097", "key_display_name": "Ludwig-Maximilians-Universität München", "count": 80},
-      {"key": "https://openalex.org/I190000001", "key_display_name": "WHU", "count": 95},
-      {"key": "https://openalex.org/I190000002", "key_display_name": "Klinikum rechts der Isar", "count": 300},
-      {"key": "https://openalex.org/I190000003", "key_display_name": "Siemens", "count": 50},
-      {"key": "https://openalex.org/I136199984", "key_display_name": "Harvard University", "count": 40},
-      {"key": "https://openalex.org/I190000009", "key_display_name": "Not found", "count": 7},
-      {"key": "unknown", "key_display_name": "unknown", "count": 3}
-    ],
-    "at": [
-      {"key": "https://openalex.org/I145847075", "key_display_name": "University of Vienna", "count": 60},
-      {"key": "https://openalex.org/I190000004", "key_display_name": "University Observatory Vienna", "count": 25}
-    ],
-    "ch": [
-      {"key": "https://openalex.org/I114457229", "key_display_name": "University of Geneva", "count": 70}
-    ],
-    "no": []
+ "groups": {
+  "de": [
+   {
+    "key": "https://openalex.org/I62916508",
+    "key_display_name": "Technical University of Munich",
+    "count": 120
+   },
+   {
+    "key": "https://openalex.org/I8204097",
+    "key_display_name": "Ludwig-Maximilians-Universität München",
+    "count": 80
+   },
+   {
+    "key": "https://openalex.org/I190000001",
+    "key_display_name": "WHU",
+    "count": 95
+   },
+   {
+    "key": "https://openalex.org/I190000002",
+    "key_display_name": "Klinikum rechts der Isar",
+    "count": 300
+   },
+   {
+    "key": "https://openalex.org/I190000003",
+    "key_display_name": "Siemens",
+    "count": 50
+   },
+   {
+    "key": "https://openalex.org/I136199984",
+    "key_display_name": "Harvard University",
+    "count": 40
+   },
+   {
+    "key": "https://openalex.org/I190000009",
+    "key_display_name": "Not found",
+    "count": 7
+   },
+   {
+    "key": "unknown",
+    "key_display_name": "unknown",
+    "count": 3
+   },
+   {
+    "key": "https://openalex.org/I190000011",
+    "key_display_name": "IAT",
+    "count": 4
+   }
+  ],
+  "at": [
+   {
+    "key": "https://openalex.org/I145847075",
+    "key_display_name": "University of Vienna",
+    "count": 60
+   },
+   {
+    "key": "https://openalex.org/I190000004",
+    "key_display_name": "University Observatory Vienna",
+    "count": 25
+   }
+  ],
+  "ch": [
+   {
+    "key": "https://openalex.org/I114457229",
+    "key_display_name": "University of Geneva",
+    "count": 70
+   }
+  ],
+  "no": [],
+  "gb": [
+   {
+    "key": "https://openalex.org/I28407311",
+    "key_display_name": "University of Manchester",
+    "count": 50
+   },
+   {
+    "key": "https://openalex.org/I190000020",
+    "key_display_name": "Christie",
+    "count": 2
+   }
+  ]
+ },
+ "institutions": {
+  "I62916508": {
+   "id": "https://openalex.org/I62916508",
+   "display_name": "Technical University of Munich",
+   "ror": "https://ror.org/02kkvpp62",
+   "country_code": "DE",
+   "type": "education"
   },
-  "institutions": {
-    "I62916508": {"id": "https://openalex.org/I62916508", "display_name": "Technical University of Munich", "ror": "https://ror.org/02kkvpp62", "country_code": "DE", "type": "education"},
-    "I8204097": {"id": "https://openalex.org/I8204097", "display_name": "LMU Munich", "ror": "https://ror.org/05591te55", "country_code": "DE", "type": "education"},
-    "I190000001": {"id": "https://openalex.org/I190000001", "display_name": "WHU", "ror": "https://ror.org/0whu00000", "country_code": "DE", "type": "education"},
-    "I190000002": {"id": "https://openalex.org/I190000002", "display_name": "Klinikum rechts der Isar", "ror": "https://ror.org/0klinik00", "country_code": "DE", "type": "healthcare"},
-    "I190000003": {"id": "https://openalex.org/I190000003", "display_name": "Siemens", "ror": "https://ror.org/0siemens0", "country_code": "DE", "type": "company"},
-    "I136199984": {"id": "https://openalex.org/I136199984", "display_name": "Harvard University", "ror": "https://ror.org/03vek6s52", "country_code": "US", "type": "education"},
-    "I145847075": {"id": "https://openalex.org/I145847075", "display_name": "University of Vienna", "ror": "https://ror.org/03prydq77", "country_code": "AT", "type": "education"},
-    "I190000004": {"id": "https://openalex.org/I190000004", "display_name": "University Observatory Vienna", "ror": "https://ror.org/0obsvie00", "country_code": "AT", "type": "facility"},
-    "I114457229": {"id": "https://openalex.org/I114457229", "display_name": "University of Geneva", "ror": "https://ror.org/01swzsf04", "country_code": "CH", "type": "education"}
+  "I8204097": {
+   "id": "https://openalex.org/I8204097",
+   "display_name": "LMU Munich",
+   "ror": "https://ror.org/05591te55",
+   "country_code": "DE",
+   "type": "education"
+  },
+  "I190000001": {
+   "id": "https://openalex.org/I190000001",
+   "display_name": "WHU",
+   "ror": "https://ror.org/0whu00000",
+   "country_code": "DE",
+   "type": "education"
+  },
+  "I190000002": {
+   "id": "https://openalex.org/I190000002",
+   "display_name": "Klinikum rechts der Isar",
+   "ror": "https://ror.org/0klinik00",
+   "country_code": "DE",
+   "type": "healthcare"
+  },
+  "I190000003": {
+   "id": "https://openalex.org/I190000003",
+   "display_name": "Siemens",
+   "ror": "https://ror.org/0siemens0",
+   "country_code": "DE",
+   "type": "company"
+  },
+  "I136199984": {
+   "id": "https://openalex.org/I136199984",
+   "display_name": "Harvard University",
+   "ror": "https://ror.org/03vek6s52",
+   "country_code": "US",
+   "type": "education"
+  },
+  "I145847075": {
+   "id": "https://openalex.org/I145847075",
+   "display_name": "University of Vienna",
+   "ror": "https://ror.org/03prydq77",
+   "country_code": "AT",
+   "type": "education"
+  },
+  "I190000004": {
+   "id": "https://openalex.org/I190000004",
+   "display_name": "University Observatory Vienna",
+   "ror": "https://ror.org/0obsvie00",
+   "country_code": "AT",
+   "type": "facility"
+  },
+  "I114457229": {
+   "id": "https://openalex.org/I114457229",
+   "display_name": "University of Geneva",
+   "ror": "https://ror.org/01swzsf04",
+   "country_code": "CH",
+   "type": "education"
   }
+ },
+ "listing": {
+  "de": [
+   {
+    "id": "https://openalex.org/I62916508",
+    "ror": "https://ror.org/02kkvpp62",
+    "display_name": "Technical University of Munich",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "education",
+    "homepage_url": "",
+    "works_count": 250000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I62916508"
+    ],
+    "country_code": "DE"
+   },
+   {
+    "id": "https://openalex.org/I8204097",
+    "ror": "https://ror.org/05591te55",
+    "display_name": "LMU Munich",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "education",
+    "homepage_url": "",
+    "works_count": 200000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I8204097"
+    ],
+    "country_code": "DE"
+   },
+   {
+    "id": "https://openalex.org/I190000001",
+    "ror": "https://ror.org/0whu00000",
+    "display_name": "WHU",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "education",
+    "homepage_url": "",
+    "works_count": 3000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000001"
+    ],
+    "country_code": "DE"
+   },
+   {
+    "id": "https://openalex.org/I190000002",
+    "ror": "https://ror.org/0klinik00",
+    "display_name": "Klinikum rechts der Isar",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "healthcare",
+    "homepage_url": "",
+    "works_count": 40000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000002"
+    ],
+    "country_code": "DE"
+   },
+   {
+    "id": "https://openalex.org/I190000003",
+    "ror": "https://ror.org/0siemens0",
+    "display_name": "Siemens",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "company",
+    "homepage_url": "",
+    "works_count": 20000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000003"
+    ],
+    "country_code": "DE"
+   },
+   {
+    "id": "https://openalex.org/I190000010",
+    "ror": null,
+    "display_name": "Hochschule Coburg",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "education",
+    "homepage_url": "https://www.hs-coburg.de",
+    "works_count": 900,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000010"
+    ],
+    "country_code": "DE"
+   },
+   {
+    "id": "https://openalex.org/I190000011",
+    "ror": null,
+    "display_name": "Institut Arbeit und Technik",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "facility",
+    "homepage_url": "https://www.iat.eu",
+    "works_count": 450,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000011"
+    ],
+    "country_code": "DE"
+   },
+   {
+    "id": "https://openalex.org/I190000012",
+    "ror": "https://ror.org/0muster00",
+    "display_name": "Muster Consulting GmbH",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "company",
+    "homepage_url": "",
+    "works_count": 3,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000012"
+    ],
+    "country_code": "DE"
+   }
+  ],
+  "at": [
+   {
+    "id": "https://openalex.org/I145847075",
+    "ror": "https://ror.org/03prydq77",
+    "display_name": "University of Vienna",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "education",
+    "homepage_url": "",
+    "works_count": 150000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I145847075"
+    ],
+    "country_code": "AT"
+   },
+   {
+    "id": "https://openalex.org/I190000004",
+    "ror": "https://ror.org/0obsvie00",
+    "display_name": "University Observatory Vienna",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "facility",
+    "homepage_url": "",
+    "works_count": 2000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000004"
+    ],
+    "country_code": "AT"
+   }
+  ],
+  "ch": [
+   {
+    "id": "https://openalex.org/I114457229",
+    "ror": "https://ror.org/01swzsf04",
+    "display_name": "University of Geneva",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "education",
+    "homepage_url": "",
+    "works_count": 120000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I114457229"
+    ],
+    "country_code": "CH"
+   }
+  ],
+  "no": [
+   {
+    "id": "https://openalex.org/I123387679",
+    "ror": "https://ror.org/01xtthb56",
+    "display_name": "University of Oslo",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "education",
+    "homepage_url": "",
+    "works_count": 130000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I123387679"
+    ],
+    "country_code": "NO"
+   }
+  ],
+  "gb": [
+   {
+    "id": "https://openalex.org/I28407311",
+    "ror": "https://ror.org/027m9bs27",
+    "display_name": "University of Manchester",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "education",
+    "homepage_url": "",
+    "works_count": 300000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I28407311"
+    ],
+    "country_code": "GB"
+   },
+   {
+    "id": "https://openalex.org/I190000020",
+    "ror": "https://ror.org/03v9efr22",
+    "display_name": "The Christie NHS Foundation Trust",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "healthcare",
+    "homepage_url": "",
+    "works_count": 9000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000020"
+    ],
+    "country_code": "GB"
+   }
+  ]
+ }
 }

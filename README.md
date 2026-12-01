@@ -150,9 +150,19 @@ The Coverage sheet shows how much of the active ROR registry matched and how muc
 
 ## Institution database
 
-Double-click `Professors\build_institution_db.bat`. It downloads the open ROR registry of research organizations (only when a newer release exists), keeps the active universities, research facilities, government and non-profit institutes in 41 European countries, and counts each institution's recent papers in your OpenAlex topics. The result is `Professors\output\Institutions_Europe_<date>.xlsx`: one row per institution with country, type, city, website, field works, rank in its country and links to ROR and OpenAlex, plus a summary per country. The first run takes a few minutes; later runs reuse the saved data.
+Double-click `Professors\build_institution_db.bat`. It builds one list of Europe's research institutions in 41 countries from three free sources:
 
-Once the database exists, **Search institutions** in the app uses it: for each country it searches the institutions with the most papers in your topics (`top_per_country` under `institution_search` in `professors_config.yaml`, default 20), so hospitals and companies no longer appear. Run the .bat again after you change topics. Countries without data, or topics without counts, still use the registry pages as before. Without an OpenAlex key only the 200 most active institutions per country are counted, so small ones may show 0 field works. Countries and organization types are settings under `institution_search`.
+- the open ROR registry (downloaded again only when a newer release exists),
+- every institution OpenAlex lists per country (joined to ROR by ROR ID, else by website or exact name; institutions only OpenAlex knows are added),
+- ETER, the European Tertiary Education Register, for "university of applied sciences" and "can award doctorate", when its data can be read (or from an ETER export you set as `eter_file`).
+
+Kept are universities, research institutes (also institutes run as a GmbH or gGmbH, Fraunhofer, Max Planck, Leibniz, Helmholtz, CNRS, CSIC, CNR and similar), and university hospitals, teaching hospitals and research clinics. Hospitals, companies, archives and "other" organisations are kept only with research evidence: research words in the name, a university hospital name or a link to a university, membership of a research network, or enough papers in OpenAlex. Every row has a **category** (university, research institute, hospital, other), its **parent** and **network**, its **source** (ROR, OpenAlex or list) and the rule that kept it. The rules are settings under `institution_search` in `professors_config.yaml`.
+
+The result is `Professors\output\Institutions_Europe_<date>.xlsx`: one row per institution with its rank in the country by papers in your topics, plus the sheets Countries, Rules (what each rule adds per country), Official counts (Fraunhofer, Max Planck, Leibniz, Helmholtz, CNRS, CSIC, CNR, UK providers), Left out (organisations with papers that the rules did not keep) and Read me. A `_summary.txt` and an `_audit.txt` come with it. A run uses a few percent of the free daily OpenAlex allowance and stops cleanly at 40% (`max_share_of_daily_allowance`).
+
+To check your own list of institutions, drag the Excel or CSV file onto `build_institution_db.bat`, or name it under `check_lists`. The sheet "Check lists" then says for every name whether it is in the database, a possible match to check, left out (and why) or not found. With `add_missing_from_lists: true` missing names are added (source "list").
+
+Once the database exists, **Search institutions** in the app uses it: for each country it searches the universities, research institutes and hospitals with the most papers in your topics (`top_per_country`, default 20). Run the .bat again after you change topics. Countries without data, or topics without counts, still use the registry pages as before. Without an OpenAlex key only the 200 most active institutions per country are counted, so small ones may show 0 field works.
 
 ## Field expansion
 

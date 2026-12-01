@@ -133,13 +133,38 @@ institution_search:
   max_queries: 12
   # With the database: institutions searched per country, most field works first.
   top_per_country: 20
-  # Countries and ROR organization types kept in the database. Other ROR types: healthcare,
-  # company, funder, archive, other.
+  # Countries in the database (ROR and OpenAlex; build_institution_db.bat).
   database_countries: ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR",
                        "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK",
                        "SI", "ES", "SE", "IS", "LI", "NO", "GB", "CH", "AL", "BA", "ME", "MK",
                        "RS", "XK", "UA", "MD", "TR"]
+  # Organisation types always kept (ROR and OpenAlex use the same types).
   database_types: [education, facility, government, nonprofit]
+  # Types kept only with research evidence (research), always (all) or never (none). Funders are never
+  # kept. healthcare = university hospitals, teaching hospitals and research clinics; company = research
+  # institutes run as a GmbH or gGmbH. Evidence: research words in a name, a university hospital name or a
+  # link to a university in ROR, membership of a research network, or the two thresholds below.
+  conditional_types: {healthcare: research, company: research, other: research, archive: research}
+  # ... or at least this many works in OpenAlex (all fields) ...
+  min_openalex_works: 100
+  # ... or at least this many works in your topics.
+  min_field_works: 3
+  # Second source: every institution OpenAlex lists per country, joined to ROR by ROR ID, else by website
+  # or exact name. Institutions only OpenAlex knows are added (source "OpenAlex").
+  openalex_institutions: true
+  # Categories that get a rank and are searched: university, research institute, hospital, other.
+  rank_categories: [university, research institute, hospital]
+  # ETER (European Tertiary Education Register) for "applied sciences" and "can award doctorate": an
+  # export you downloaded from https://www.eter-project.com (CSV or Excel), or its public API.
+  eter_file: ""
+  eter_download: true
+  # Lists to check the database against: Excel or CSV files with a name column (and optionally a
+  # homepage column). Names not found are added (source "list") when add_missing_from_lists is true.
+  # Example: check_lists: [{file: "my_list.xlsx", country: DE}]
+  check_lists: []
+  add_missing_from_lists: false
+  # Stop OpenAlex requests once one build has used this share of the free daily allowance.
+  max_share_of_daily_allowance: 0.4
   # With an OpenAlex key: most result pages per country and topic batch (200 institutions each).
   max_openalex_pages: 50
 

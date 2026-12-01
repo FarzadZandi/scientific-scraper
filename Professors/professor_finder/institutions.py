@@ -2,7 +2,8 @@
 
 When the institution database exists (build_institution_db.bat) and holds field counts for the
 configured topics, each country's most active institutions are searched (top_per_country under
-institution_search). Otherwise the first ROR API pages per country are read, as before.
+institution_search): universities, research institutes and hospitals (rank_categories), with their
+category in the sheet. Otherwise the first ROR API pages per country are read, as before.
 """
 from datetime import datetime
 from pathlib import Path
@@ -56,13 +57,14 @@ def build(cfg, countries, keywords, institution, key, log=print):
     leads = book.create_sheet("Pages to review")
     add_row(coverage, ["Country", "Matching registry records", "Records read", "With website",
                        "Queries completed", "Queries failed", "Manual queries", "Registry status"])
-    add_row(searches, ["Country", "Institution", "ROR record", "Search", "Open Google", "Status", "Field works"])
+    add_row(searches, ["Country", "Institution", "ROR record", "Search", "Open Google", "Status", "Field works",
+                       "Category"])
     add_row(leads, ["Country", "Institution", "Search result title", "Source page", "Review"])
     seen = set()
 
-    def search(cc, name, ror_id, hosts, n, works=""):
+    def search(cc, name, ror_id, hosts, n, works="", category=""):
         if not hosts:
-            add_row(searches, [cc, name, ror_id, "", "", "No website listed", works])
+            add_row(searches, [cc, name, ror_id, "", "", "No website listed", works, category])
             return
         n["websites"] += 1
         for host in hosts:
@@ -94,7 +96,7 @@ def build(cfg, countries, keywords, institution, key, log=print):
                     else:
                         n["manual"] += 1
                     add_row(searches, [cc, name, ror_id, q, "https://www.google.com/search?q=" + quote_plus(q),
-                                       state, works])
+                                       state, works, category])
 
     for cc in countries:
         n = dict(read=0, websites=0, completed=0, failed=0, manual=0)
@@ -105,7 +107,7 @@ def build(cfg, countries, keywords, institution, key, log=print):
             for r in chosen:
                 n["read"] += 1
                 hosts = r["domains"].split()[:1]    # the main website; extra domains repeat the same pages
-                search(cc, r["name"], r["ror_id"], hosts, n, r["works"])
+                search(cc, r["name"], r.get("ror_id") or "", hosts, n, r["works"], r.get("category") or "")
             status = "Database: top by field works" + ("" if db["complete"] else " (OpenAlex first page only)")
             add_row(coverage, [cc, len(db["rows"]), n["read"], n["websites"], n["completed"], n["failed"],
                                n["manual"], status])
@@ -136,7 +138,7 @@ def build(cfg, countries, keywords, institution, key, log=print):
             status = "Page limit reached"
         add_row(coverage, [cc, total, n["read"], n["websites"], n["completed"], n["failed"], n["manual"], status])
     for sheet, widths in [(coverage, [12, 26, 16, 16, 20, 16, 18, 38]),
-                          (searches, [12, 46, 36, 65, 32, 32, 12]), (leads, [12, 46, 65, 55, 40])]:
+                          (searches, [12, 46, 36, 65, 32, 32, 12, 18]), (leads, [12, 46, 65, 55, 40])]:
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
         for cell, width in zip(sheet[1], widths):
