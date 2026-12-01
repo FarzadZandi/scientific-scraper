@@ -288,6 +288,55 @@ def results_text(summary):
             f"{len(summary['countries'])} countries ({summary['workbook']}).")
 
 
+def queries_used(path):
+    """Automatic searches an institution workbook used (Coverage: queries completed plus failed)."""
+    from openpyxl import load_workbook
+    try:
+        book = load_workbook(path, read_only=True)
+    except Exception:
+        return 0
+    try:
+        rows = book["Coverage"].iter_rows(values_only=True) if "Coverage" in book.sheetnames else iter(())
+        header = [str(h or "") for h in next(rows, ())]
+        if "Queries completed" not in header:
+            return 0
+        done, failed = header.index("Queries completed"), header.index("Queries failed")
+        return sum(_count(r[done]) + _count(r[failed]) for r in rows if r and len(r) > failed)
+    finally:
+        book.close()
+
+
+def merge_workbooks(paths, target):
+    """One workbook from several with the same sheets: the header once, then every row; the parts are removed."""
+    from openpyxl import Workbook, load_workbook
+    merged = Workbook()
+    merged.remove(merged.active)
+    for path in paths:
+        book = load_workbook(path)
+        for sheet in book.worksheets:
+            first = sheet.title not in merged.sheetnames
+            target_sheet = merged.create_sheet(sheet.title) if first else merged[sheet.title]
+            for index, row in enumerate(sheet.iter_rows(values_only=True)):
+                if index == 0 and not first:
+                    continue
+                target_sheet.append(row)
+                for cell in target_sheet[target_sheet.max_row]:
+                    if isinstance(cell.value, str) and cell.value.startswith(("https://", "http://")):
+                        cell.hyperlink = cell.value
+                        cell.style = "Hyperlink"
+            if first:
+                for letter, dimension in sheet.column_dimensions.items():
+                    target_sheet.column_dimensions[letter].width = dimension.width
+                target_sheet.freeze_panes = sheet.freeze_panes
+        book.close()
+    for sheet in merged.worksheets:
+        sheet.auto_filter.ref = sheet.dimensions
+    merged.save(target)
+    for path in paths:
+        Path(path).unlink(missing_ok=True)
+    return Path(target)
+
+
 # ----------------------------------------------------------------------------- positions profile
 def positions_rx(term):
     from position_scraper.profile import Profile
@@ -520,6 +569,31 @@ class Workspace:
         if rows is None:
             rows = field.translations_from_config(data)
         return field.terms_for_countries(keywords, rows, selected_countries)
+
+    def search_institutions(self, cfg, selected_countries, words, rows, local_terms, name="", key="", log=print):
+        """The institution search, with each country's own languages: countries that share languages are searched
+        together with your terms plus the first translation of each field keyword in those languages. The parts
+        share the automatic-search budget and end up in one workbook."""
+        from professor_finder.institutions import build
+        rows = list(rows or []) if local_terms else []
+        have = {r.lang for r in rows if r.terms}
+        groups = {}
+        for cc in selected_countries:
+            groups.setdefault(tuple(lang for lang in field.country_languages([cc]) if lang in have), []).append(cc)
+        options = dict(cfg.get("institution_search") or {})
+        budget = max(0, int(options.get("max_queries", 12)))
+        paths = []
+        for _languages, members in groups.items():
+            part = {**cfg, "institution_search": {**options, "max_queries": budget}}
+            terms_here = field.terms_for_countries(words, rows, members)
+            if len(groups) > 1:
+                log(f"{', '.join(members)}: searching {', '.join(terms_here)}")
+            path = build(part, members, terms_here, name, key, log)
+            paths.append(path)
+            budget = max(0, budget - queries_used(path))
+        if len(paths) == 1:
+            return paths[0]
+        return merge_workbooks(paths, Path(paths[-1]).with_name(f"Institutions_{datetime.now():%Y%m%d_%H%M%S}.xlsx"))
 
     def last_run_usage(self):
         path = self.professor_output() / "run_log.txt"

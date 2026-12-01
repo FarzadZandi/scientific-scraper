@@ -190,6 +190,7 @@ class App:
         self.topic_status = tk.StringVar(value="Search OpenAlex topics by name, then add the ones that fit.")
         self.found = {}
         self.discovery_terms = tk.StringVar()
+        self.local_terms = tk.BooleanVar(value=True)
         self.auto_terms = ""
         self.prefill_positions(view["field_keywords"])
 
@@ -439,12 +440,15 @@ class App:
         discovery = card(page)
         discovery.pack(fill="x", pady=(0, 10))
         label(discovery, "Search through universities and research institutions", 13, TEXT, True).pack(anchor="w")
-        field_title(discovery, "Research terms", "Your field keywords and their translations into the languages of the "
-                                                 "chosen countries, separated by commas. Edit them freely.")
+        field_title(discovery, "Research terms", "Subject phrases separated by commas; your field keywords to start "
+                                                 "with. Edit them freely.")
         row = tk.Frame(discovery, bg=WHITE)
         row.pack(fill="x")
         entry(row, self.discovery_terms).pack(side="left", fill="x", expand=True, padx=(0, 8))
         button(row, "Fill from my field", lambda: self.refresh_institution_terms(force=True)).pack(side="right")
+        ttk.Checkbutton(discovery, text="Also search each country in its own languages (the reviewed translations of "
+                                        "your field keywords)", variable=self.local_terms,
+                        style="White.TCheckbutton").pack(anchor="w", pady=(6, 0))
         field_title(discovery, "Institution name (optional)", "Leave blank to search across the selected countries.")
         self.institution_name = tk.StringVar()
         entry(discovery, self.institution_name).pack(fill="x")
@@ -658,8 +662,10 @@ class App:
         current = self.discovery_terms.get().strip()
         if not force and current and current != self.auto_terms:
             return
-        keywords = list(self.pending.get("keywords") or []) if self.pending else None
-        words = self.workspace.institution_terms(self.picked_countries, self.translations, keywords)
+        if self.pending:
+            words = list(self.pending.get("keywords") or [])
+        else:
+            words = self.workspace.professor_view(self.workspace.load_professors())["field_keywords"]
         self.auto_terms = ", ".join(words)
         self.discovery_terms.set(self.auto_terms)
 
@@ -952,7 +958,6 @@ class App:
         self.start("Running search…", lambda: self.workspace.run(action, self.log), complete)
 
     def search_institutions(self):
-        from professor_finder.institutions import build
         if not self.discovery_terms.get().strip():
             self.refresh_institution_terms(force=True)
         words = terms(self.discovery_terms.get())
@@ -976,7 +981,9 @@ class App:
             self.update_open()
             self.status.set("Institution workbook ready")
 
-        self.start("Searching institutions…", lambda: build(cfg, picked, words, name, key, self.masked_log(key)), complete)
+        rows, local = list(self.translations), self.local_terms.get()
+        self.start("Searching institutions…", lambda: self.workspace.search_institutions(
+            cfg, picked, words, rows, local, name, key, self.masked_log(key)), complete)
 
     def clear_log(self):
         self.logs.clear()

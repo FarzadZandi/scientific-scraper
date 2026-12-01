@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 import yaml
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -395,6 +395,54 @@ def test_translations():
     assert merge_translations(plain, [], True) == 0 and plain == {"keywords": {4: ["robot*"]}}
 
 
+def test_institution_search():
+    rows = [field.Translation("family business", "de", ["Familienunternehmen"]),
+            field.Translation("family business", "fr", ["entreprise familiale"]),
+            field.Translation("family business", "it", ["impresa familiare"])]
+    calls = []
+    with TemporaryDirectory() as temp:
+        out = Path(temp)
+
+        def fake_build(cfg, countries, words, institution, key, log=print):
+            calls.append((list(countries), list(words), cfg["institution_search"]["max_queries"]))
+            book = Workbook()
+            coverage = book.active
+            coverage.title = "Coverage"
+            coverage.append(["Country", "Matching registry records", "Records read", "With website", "Queries completed",
+                             "Queries failed", "Manual queries", "Registry status"])
+            for cc in countries:
+                coverage.append([cc, 5, 5, 5, 2 if key else 0, 1 if key else 0, 0, "Complete"])
+            searches = book.create_sheet("Institution searches")
+            searches.append(["Country", "Institution", "ROR record", "Search", "Open Google", "Status", "Field works"])
+            for cc in countries:
+                for word in words:
+                    searches.append([cc, "Uni", "https://ror.org/x", word, "https://www.google.com/search?q=x", "Open", 1])
+            book.create_sheet("Pages to review").append(["Country", "Institution", "Search result title", "Source page"])
+            path = out / f"Institutions_part{len(calls)}.xlsx"
+            book.save(path)
+            return path
+
+        workspace = Workspace(Path(temp) / "project")
+        with patch("professor_finder.institutions.build", fake_build):
+            path = workspace.search_institutions({"institution_search": {"max_queries": 12}}, ["DE", "AT", "CH", "GB"],
+                                                 ["family business"], rows, True, "", "serper-key", QUIET)
+            # each country with its own languages; the parts share the 12 automatic searches
+            assert calls == [(["DE", "AT"], ["family business", "Familienunternehmen"], 12),
+                             (["CH"], ["family business", "Familienunternehmen", "entreprise familiale",
+                                       "impresa familiare"], 6),
+                             (["GB"], ["family business"], 3)]
+            book = load_workbook(path)
+            assert [r[0] for r in book["Coverage"].iter_rows(min_row=2, values_only=True)] == ["DE", "AT", "CH", "GB"]
+            searched = list(book["Institution searches"].iter_rows(min_row=2, values_only=True))
+            assert len(searched) == 9 and book["Institution searches"].cell(row=2, column=5).hyperlink is not None
+            assert book["Institution searches"].cell(row=1, column=1).value == "Country"
+            book.close()
+            assert sorted(p.name for p in out.glob("*.xlsx")) == [path.name]           # the parts are merged
+            calls.clear()
+            single = workspace.search_institutions({}, ["DE", "CH"], ["family business"], rows, False, "", "", QUIET)
+            assert calls == [(["DE", "CH"], ["family business"], 12)] and single.name == "Institutions_part1.xlsx"
+
+
 def test_usage_and_results():
     log = ("08:00:00 --- professor_finder run ---\n08:00:01 No OpenAlex key: small shared budget ($0.10/day).\n"
            "08:10:00 Requests 9, from cache 1, errors 0, OpenAlex cost $0.0500\n"
@@ -548,6 +596,7 @@ if __name__ == "__main__":
     test_field()
     test_new_user()
     test_translations()
+    test_institution_search()
     test_usage_and_results()
     test_window()
     print("Desktop app: settings, field building, translations, results and the allowance passed.")
