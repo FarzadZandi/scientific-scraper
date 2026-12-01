@@ -47,7 +47,12 @@ the public templates. The original owner's profile, if present, stays local.
 4. Honest User-Agent (optional contact e-mail from `settings.yaml`), at least 2 s between requests to
    the same host (a robots.txt crawl-delay wins), cache everything, and never let one failing site stop
    a run. Every source reports ok, partly blocked, blocked or error.
-5. Public research metadata only. Do not collect e-mail addresses or scrape staff pages.
+5. Public research metadata only. Never collect e-mail addresses or phone numbers. Public university and
+   institute pages (department, chair, team and staff pages) may be read where robots.txt allows it, at
+   the usual polite rate, to find and confirm professors and group leaders. Keep only name, title, unit,
+   institution and the page link. (Owner's decision, 1 Dec 2026.)
+   Free only: every feature must work with free sources, without a payment card. A full run must fit
+   in the free daily OpenAlex allowance or continue cleanly the next day. Paid keys are never required.
 6. Everything a user may want to change lives in YAML: `sources.yaml`, `profiles/*.yaml`,
    `settings.yaml`, `professors_config.yaml`. A new site or a new profile should need no code when
    an existing adapter fits.
