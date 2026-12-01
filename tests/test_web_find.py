@@ -3,7 +3,8 @@
 The fixtures web_*.html copy the layout of real university and institute pages (checked 1 Dec 2026):
 a team page with professors, researchers, visiting lecturers, administration and alumni; chair headings
 with the name in brackets and an "Ehemalige" list; a Polish department list; an Italian page with one
-heading per person; a group page with tabs, adjunct and honorary members and seminar guests; a Dutch
+heading per person; two group pages with tabs (WHU: group speaker, full, assistant, adjunct, apl., honorary and
+retired professors, associate members) and a link list of chairs, and seminar guests; a Dutch
 "Last, initials: title" directory with PhD candidates; an Austrian team list with assistants, a
 praedoc, an office assistant and tutors; a French lab with a CNRS director, doctorants and an emeritus;
 a news page and a job advert; a Dutch staff list split into two pages whose people link to their own pages
@@ -153,8 +154,10 @@ def test_pages():
     got, _, _ = people("web_group_whu_en.html", "https://www.whu.edu/en/faculty-research/entrepreneurship-and-innovation-group/",
                        "DE", MGMT, "WHU – Otto Beisheim School of Management", "whu.edu")
     same_names(got, {"Dries Faems", "Holger Ernst", "Christoph Hienerth", "Nadine Kammerlander", "Priscilla Kraft",
-                     "Serden Ozcan", "Sascha L. Schmidt", "Malte Brettel", "Franz W. Kellermanns",
-                     "Julian Enrik Schenkenhofer", "Dominik Schreyer"})     # not adjunct, honorary or seminar guests
+                     "Serden Ozcan", "Sascha L. Schmidt", "Julian Enrik Schenkenhofer", "Dominik Schreyer"})
+    # not the adjunct professors, the external lecturers and associate members (each a tab) or the seminar guests
+    assert {h.unit for h in got.values()} == {"The Entrepreneurship & Innovation Group"}     # not a tab label
+    assert got["Dries Faems"].field_how == "own line" and got["Julian Enrik Schenkenhofer"].field_how == "unit"
 
     got, _, _ = people("web_department_rug_nl.html", "https://www.rug.nl/staff/departments/11310?lang=en", "NL",
                        wf.FieldTerms.build(["innovation management"], []), "University of Groningen", "rug.nl")
@@ -562,6 +565,12 @@ def test_pasted_and_saved_pages():
             wf.WebClient.__init__ = orig
         res = json.loads(sorted(out.glob("Web_complement_*_worklist*.json"))[-1].read_text(encoding="utf-8"))
         got = {p["name"]: p for p in res["people"]}
+        # the JSON the merge step reads: its format, every field described, the field match per person
+        assert res["format"] == "web_complement/2", res.get("format")
+        assert all(set(p) <= set(res["fields"]) for p in res["people"])
+        assert {p["field_match"] for p in res["people"]} <= {"own line", "unit", "page only"}
+        assert got["Marco Mostert"]["field_match"] == "own line" and got["Jan Novák"]["field_match"] == FIELD_MATCH_NOVAK
+        assert got["Jan Novák"]["unit"] == "Katedra dějin středověku - Pracovníci"    # "Pracovníci" (staff) is no unit
         assert {"Marco Mostert", "Carine van Rhijn", "David Napolitano", "Erich Muster", "Rita Beispiel", "Dietfried Probe",
                 "Jan Novák", "Eva Dvořáková"} <= set(got), sorted(got)
         assert not {"Lola Digard", "Rutger Kramer", "Anna Beispielfrau", "Max Muster-Huber", "Petr Svoboda",
@@ -616,6 +625,158 @@ def test_pasted_and_saved_pages():
           "number in any output")
 
 
+# ----------------------------------------------------------------------------------------- 9
+FIELD_MATCH_NOVAK = "page only"     # "dějin středověku" on the page, "dějiny středověku" in the field's terms
+LEITUNG = """<html><head><title>Team | Innovation und Technologiemanagement</title></head><body><h1>Team</h1>
+<h2>Leitung</h2><p>Univ.-Prof. MMag. Dr. Rita Muster</p><p>Dr. Hans Beispiel</p>
+<h2>Wissenschaftliche Mitarbeiter*innen</h2><p>Mag. Eva Probe</p><p>Assoc.-Prof. Mag.a Dr.in Lisa Probst</p>
+</body></html>"""
+RUG_BLOCKS = """<html><head><title>Innovation management &amp; Strategy - University of Groningen</title></head><body>
+<h1>Employees</h1>
+<div class="rug-layout__item"><a href="/staff/d.speldekamp/">Speldekamp, D., PhD</a> <br>Coordinator external relations FEB
+Career Services &amp; Corporate Relations, Assistant Professor Innovation Management &amp; Strategy</div>
+<div class="rug-layout__item"><a href="/staff/i.estrada.vaquero/">Estrada Vaquero, prof. dr. I.</a> <br>Aletta Jacobs
+Professor Collaboration Strategy; Director MSc BA - Business Administration</div>
+<div class="rug-layout__item"><a href="/staff/x.example/">Example, X.Y., MSc</a> <br>PhD candidate Innovation Management</div>
+</body></html>"""
+WU = "https://www.wu.example"
+WU_TEAM = """<html><head><title>Team - Institute for Entrepreneurship and Innovation</title></head><body><h1>Team</h1>
+<ul><li>Univ.Prof. Dr. Nikolaus Muster, Professor of Entrepreneurship</li>
+<li><a href="/en/people/beispiel/">Dorothea Beispiel</a></li></ul></body></html>"""
+WU_OWN = """<html><head><title>Dorothea Beispiel</title></head><body><h1>Dorothea Beispiel</h1><div>Assistant Professor</div>
+<div>Entrepreneurship and Innovation</div></body></html>"""
+
+
+def fake_slow_site(calls: list):
+    """Pages that give no answer at first (timeout): two answer on the second try, one never does."""
+    answers = {WU + "/en/entrep/team": [0, 200], WU + "/en/people/beispiel/": [0, 200], WU + "/en/fb/team": [0, 0]}
+    pages = {WU + "/robots.txt": "User-agent: *\nDisallow:\n", WU + "/en/entrep/team": WU_TEAM,
+             WU + "/en/people/beispiel/": WU_OWN}
+
+    def fetch(url):
+        calls.append(url)
+        if url in answers and (answers[url].pop(0) if answers[url] else 0) == 0:
+            return wf.Resp(0, url, "", "", "network error: ReadTimeout")
+        v = pages.get(url)
+        return (404, "", "text/html") if v is None else (200, v, "text/plain" if url.endswith(".txt") else "text/html")
+    return fetch
+
+
+def test_close_fixes():
+    """HQ's last checks (2 Dec 2026): chair names in a link list, tabs with honorary and retired professors, the
+    leadership heading, Austrian degrees, the page's character set, e-mail links hidden in attributes, full names
+    for initials, the field match, pages that do not answer."""
+    import base64
+    # a link list of chairs ("Chair of Organizational Behavior" over "Chair of Strategic Management") is not a person;
+    # honorary, retired and associated members (tabs) are not kept; a tab label is not the unit
+    got, _, _ = people("web_group_whu_mgmt_en.html", "https://www.whu.edu/en/faculty-research/management-group/", "DE",
+                       MGMT, "WHU – Otto Beisheim School of Management", "whu.edu")
+    same_names(got, {"Lukas Löhlein", "Fabiola Gerpott", "Yuval Kalish", "Ayse Karaevli", "Jane Lê", "Miriam Müthel",
+                     "Marko Reimer", "Pisitta Vongswasdi", "Anna Gründerin", "Roman Briker", "Saskia Opitz"})
+    assert {h.unit for h in got.values()} == {"The Management Group"}
+    assert (got["Anna Gründerin"].field_how, got["Fabiola Gerpott"].field_how) == ("own line", "page only")
+    raw = fixture("web_group_whu_mgmt_en.html")
+    assert "data-mailto-token" in raw and "data-cfemail" in raw and "email-protection#" in raw
+    s = wf.scrub(raw)
+    assert "data-mailto" not in s and "cfemail" not in s and "email-protection#" not in s
+    # under "Leitung": the person's own title counts (Austrian degrees read); without one: Chair or head, medium
+    page = wf.parse_page(LEITUNG, "https://www.aau.example/management/innovation-technologiemanagement/team/")
+    hits, _ = wf.extract_people(page, inst("Universität Klagenbeispiel", "AT", "aau.example"), MGMT, wf.people_regex("AT"),
+                                pasted=True)
+    got = {h.name: h for h in hits}
+    assert set(got) == {"Rita Muster", "Hans Beispiel", "Lisa Probst"}, sorted(got)
+    assert (got["Rita Muster"].title_class, got["Rita Muster"].title) == ("Professor", "Univ.-Prof. MMag. Dr.")
+    assert (got["Hans Beispiel"].title_class, got["Hans Beispiel"].confidence) == ("Chair or head", "medium")
+    assert got["Lisa Probst"].title_class == "Associate professor"
+    # Groningen's directory: "Last, F., PhD" and the position on the next line; one person per block
+    page = wf.parse_page(RUG_BLOCKS, "https://www.rug.nl/staff/departments/11310?lang=en")
+    hits, _ = wf.extract_people(page, inst("University of Groningen", "NL", "rug.nl"), wf.FieldTerms.build(
+        ["innovation management"], []), wf.people_regex("NL"), pasted=True)
+    got = {h.name: h for h in hits}
+    assert {(n, h.title_class) for n, h in got.items()} == {("D. Speldekamp", "Assistant professor"),
+                                                           ("I. Estrada Vaquero", "Professor")}, got
+    assert {h.unit for h in hits} == {"Innovation management & Strategy - University of Groningen"}
+    # initials on the page: the full name from the finder's lists or OpenAlex, the page's form kept
+    rug = inst("University of Groningen", "NL", "rug.nl")
+    ps = [wf.Person(name="A. Boonstra", institution=rug, finder_row={"name": "Albert Boonstra"}),
+          wf.Person(name="D. J. Langley", institution=rug, openalex_name="David J. Langley"),
+          wf.Person(name="I. Estrada Vaquero", institution=rug, below_row={"name": "Isabel Estrada"}),
+          wf.Person(name="M. Braun", institution=rug, finder_row={"name": "Anna Braun"})]
+    wf.Runner._full_names(ps)
+    assert [(p.name, p.name_on_page) for p in ps] == [("Albert Boonstra", "A. Boonstra"), ("David J. Langley", "D. J. Langley"),
+                                                    ("Isabel Estrada", "I. Estrada Vaquero"), ("M. Braun", "")]
+    # the page's character set: the server names none, the page says UTF-8 ("Grünbart", not "GrÃ¼nbart")
+    body = '<html><head><meta charset="utf-8"></head><body>Prof. Dr. Michael Grünbart</body></html>'.encode("utf-8")
+    assert "Grünbart" in wf.decode_body(body, "text/html") and "Grünbart" in wf.decode_body(body, "")
+    assert "Grünbart" in wf.decode_body(body.replace(b'<meta charset="utf-8">', b""), "text/html")
+    assert "Grünbart" in wf.decode_body("Prof. Dr. Michael Grünbart".encode("cp1252"), "text/html")
+    assert wf.fix_mojibake("Michael GrÃ¼nbart, MÃ¼nster") == "Michael Grünbart, Münster"
+    assert wf.fix_mojibake("Grünbart, Žižek") == "Grünbart, Žižek"
+    # a page stored by an older version: read repaired; the e-mail links hidden in it leave the cache file
+    hidden = base64.b64encode(b'<a href="mailto:m.gruenbart@uni.example">Mail</a>').decode()
+    with tempfile.TemporaryDirectory() as tmp:
+        client = wf.WebClient(Path(tmp), "test", offline=True, sleep=lambda s: None)
+        url = "https://www.uni-muenster.example/lehrstuehle.html"
+        p = client._cache_path(url)
+        p.parent.mkdir(parents=True)
+        p.write_text(json.dumps({"url": url, "final_url": url, "fetched": 0, "status": 200, "ctype": "text/html",
+                                 "text": '<p>Prof. Dr. Michael GrÃ¼nbart <a data-mailto-token="pdlowr-pjuxhqedwCxql" '
+                                         'href="#">Mail</a><span data-encoded="' + hidden + '"></span></p>'}),
+                     encoding="utf-8")
+        r = client.get(url)
+        assert r.status == 200 and "Grünbart" in r.text and "mailto" not in r.text and hidden not in r.text, r.text
+        stored = p.read_text(encoding="utf-8")
+        assert "data-mailto-token" not in stored and hidden not in stored
+    # a pasted page without an answer: once more after the other pages, then on the worklist ("No answer, try
+    # again") with the institution's addresses filled in; an own page without an answer: once more
+    calls = []
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        out = tmp / "out"
+        out.mkdir()
+        (out / "Professors_2026-12-01_1200.json").write_text(json.dumps([]), encoding="utf-8")
+        cfg_path = tmp / "professors_config.yaml"
+        cfg_path.write_text(yaml.safe_dump({
+            "topics": ["T10058"], "output_dir": str(out), "cache_dir": str(tmp / "cache"),
+            "field_profile": {"keywords": ["entrepreneurship"], "translations": {}},
+            "web_complement": {"parallel_sites": 1, "delay_seconds": 0, "profile_pages": 10}}), encoding="utf-8")
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Worklist (your turn)"
+        ws.append(["Country", "Institution", "Category", "Paste the right page address here", "Saved page file (Ctrl+S)"])
+        ws.append(["AT", "Wirtschaftsuniversität Musterstadt", "University", WU + "/en/entrep/team\n" + WU + "/en/fb/team", ""])
+        wl_path = tmp / "worklist.xlsx"
+        wb.save(wl_path)
+        orig = wf.WebClient.__init__
+
+        def init(self, *a, **kw):
+            kw["sleep"] = lambda s: None
+            orig(self, *a, **kw)
+        wf.WebClient.__init__ = init
+        try:
+            assert wf.main(["--config", str(cfg_path), "--from-worklist", str(wl_path)], fetcher=fake_slow_site(calls),
+                           http=FakeOpenAlex()) == 0
+        finally:
+            wf.WebClient.__init__ = orig
+        team, fb, own = WU + "/en/entrep/team", WU + "/en/fb/team", WU + "/en/people/beispiel/"
+        assert calls.count(team) == 2 and calls.count(fb) == 2 and calls.count(own) == 2, calls
+        assert calls.index(team) < calls.index(fb) < len(calls) - 1 - calls[::-1].index(team)    # after the other page
+        res = json.loads(sorted(out.glob("Web_complement_*_worklist*.json"))[-1].read_text(encoding="utf-8"))
+        assert {"Nikolaus Muster", "Dorothea Beispiel"} <= {p["name"] for p in res["people"]}, res["people"]
+        wu = next(i for i in res["institutions"] if i["name"] == "Wirtschaftsuniversität Musterstadt")
+        assert wu["retry_urls"] == [fb] and wu["reason_code"] == "noanswer", wu
+        wb = load_workbook(sorted(out.glob("Web_complement_*_worklist*.xlsx"))[-1], read_only=True)
+        rows = list(wb["Worklist (your turn)"].iter_rows(values_only=True))
+        wb.close()
+        head = list(rows[0])
+        row = next(r for r in rows[1:] if r[head.index("Institution")] == "Wirtschaftsuniversität Musterstadt")
+        assert str(row[head.index("Why the tool stopped")]).startswith("No answer, try again"), row
+        assert set(str(row[head.index("Paste the right page address here")]).split()) == {team, fb}, row
+    print("9 OK: link lists of chairs, tabs with honorary and retired professors, leadership headings, Austrian degrees, "
+          "character sets, e-mail links hidden in attributes, full names for initials, field match, pages without an answer")
+
+
 if __name__ == "__main__":
     test_text_rules()
     test_pages()
@@ -625,4 +786,5 @@ if __name__ == "__main__":
     test_bat_file()
     test_precision_rules()
     test_pasted_and_saved_pages()
+    test_close_fixes()
     print("web complement tests passed")

@@ -281,7 +281,16 @@ kept unless their own line names another topic. Titles are read next to the name
 definition lists ("Position: Professor") and in a person's page header. For people listed without a title (for
 example "dr. Carine van Rhijn"), the tool opens their own page linked from yours (same site, at most
 `profile_pages` per page) and reads the title under the name. When a list is split into pages (2, 3, next), the
-next pages are read too.
+next pages are read too. Tabs count as headings: people under a tab such as "Adjunct professors" or "Honorary
+professors" are not kept. A page that gives no answer (timeout, server error) is tried once more after the other
+pages; if it still gives none, the institution goes back on the worklist as "No answer, try again", with its
+addresses already filled in.
+
+**Field match and names.** For every person the workbook and the JSON say where your field shows: *own line*
+(their chair, group or the text next to the name), *unit* (the heading of their unit, or of the page you chose)
+or *page only* (a neighbouring field on a page you chose: kept, but rank them lower). When a page gives initials
+only ("A. Boonstra"), the full name comes from the finder's lists or OpenAlex when they match the same person;
+**Name on the page** keeps the page's form.
 
 **Saved pages without a worklist.** Choose **3** in `find_on_websites.bat`, or drop a saved page (or a folder of
 them) onto it, and type the institution's name. No request is made. Save the people pages of the people listed
