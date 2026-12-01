@@ -1441,6 +1441,7 @@ class Inst:
     seeds: list = field(default_factory=list)
     unit_hints: tuple = ()
     known: list = field(default_factory=list)          # names the finder holds here (lists and below the line)
+    unlisted: set = field(default_factory=set)         # ... of them, those not on its main list
     network: str = ""
     parent: str = ""
     reason: str = ""                                    # why the web step could not reach the target
@@ -1770,9 +1771,9 @@ def needs_script(raw: str, page: Page) -> bool:
     return visible < 300 and raw.count("<script") >= 2 and bool(APP_ROOT_RX.search(raw))
 
 
-def surname_tokens(inst) -> set[str]:
+def surname_tokens(inst, names=None) -> set[str]:
     out = set()
-    for n in getattr(inst, "known", []) or []:
+    for n in (getattr(inst, "known", []) or []) if names is None else names:
         toks = [t for t in name_tokens(n) if len(t) >= 4]
         if toks:
             out.add(toks[-1])
@@ -1841,6 +1842,8 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
     nav = terms.nav_tokens()
     surnames = surname_tokens(inst)
     sur_rx = re.compile(r"(?<![a-z])(?:" + "|".join(sorted(map(re.escape, surnames))) + r")(?![a-z])") if surnames else None
+    hi = surname_tokens(inst, getattr(inst, "unlisted", set()))
+    hi_rx = re.compile(r"(?<![a-z])(?:" + "|".join(sorted(map(re.escape, hi))) + r")(?![a-z])") if hi else None
     known_rx = known_names_regex(inst)
     branch_cap = int(opts.get("branch_pages", 5) or 5)
     homes = []
@@ -1871,8 +1874,10 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
         sc += min(6, sum(w for q, w in nav if q.search(txt)))
         if HUB_RX.search(a) or HUB_RX.search(fold(unquote(p.path).replace("-", " ").replace("_", " ").replace("/", " "))):
             sc += 4
-        if sur_rx and sur_rx.search(txt):
-            sc += 4
+        if hi_rx and hi_rx.search(txt):
+            sc += 6                 # a person the finder holds but did not put on its main list: worth confirming
+        elif sur_rx and sur_rx.search(txt):
+            sc += 2
         if known_rx and known_rx.search(a):
             sc += 4
         return sc
@@ -2206,6 +2211,8 @@ class Runner:
             for oid in inst.openalex_ids:
                 names += [r.get("name") or "" for r in index.below_by_inst.get(oid, [])]
             inst.known = list(dict.fromkeys(n for n in names if n))
+            inst.unlisted = {n for n in names[len(inst.finder_rows):] if n} | \
+                {r.get("name") for r in inst.finder_rows if r.get("list_band") and r.get("name")}
         chosen = self._worklist(insts, only_institutions, ignore_targets)
         if estimate_only:
             pages = len(chosen) * int(self.opts["pages_per_institution"])
