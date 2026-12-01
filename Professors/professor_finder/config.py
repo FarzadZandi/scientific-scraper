@@ -30,6 +30,7 @@ DEFAULTS = {
     "min_h_index": 6,
     "exclude_ranks": ["PhD candidate", "Early career (est.)", "Emeritus / retired"],
     "supervisor_score": {},
+    "allowance_mode": "one_day",        # one_day: fit a full Europe run into one free day; full: read everything
     "min_supervisor_score": 50,         # the main list: at least this score, at most max_per_country rows
     "more_candidates": {"min_score": 35, "max_per_country": 1000},   # the next band, on its own sheet
     "discovery": {"max_pages_per_batch": 0, "author_profiles": True, "author_profiles_min_works": 3,

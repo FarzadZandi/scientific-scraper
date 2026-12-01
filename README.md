@@ -55,14 +55,19 @@ How it works: the tool collects wide, then scores and ranks.
   latest field paper, exact count) and ORCID; Wikidata adds links. The sheet "Professors" shows people
   with a score of at least `min_supervisor_score` (default 50), at most `max_per_country` (default 300,
   0 = no limit). The sheet "More candidates" holds the next band (`more_candidates`: score 35 and up, at
-  most 1,000 per country). "By country" counts both and everyone "below the line", and shows the journals.
+  most 1,000 per country). Everyone else who passed the floors is "below the line": counted on "By
+  country" and listed, with the reason, in `<workbook>_below_the_line.csv`. ORCID (free) is read for
+  everyone who can reach either sheet; a visiting or adjunct role in ORCID does not count as a rank.
 - **Journals.** `core_journals_only: true` keeps CWTS core journals, `false` uses all journals (needed for
   history and similar fields), `auto` decides per country: all journals when core journals hold less than
   25% of the field's works there (with expanded topics: of the works in the top-weight core topics).
 
-Before it starts, every run logs its estimated OpenAlex cost (an upper estimate). A full Europe run with
-expanded topics needs about one to one and a half days of the free OpenAlex allowance ($1 a day with a
-free key). With `max_run_cost_usd` it stops cleanly at that amount; it always stops cleanly when the daily
+Before it starts, every run logs its estimated OpenAlex cost (an upper estimate) and its allowance mode.
+`allowance_mode: one_day` (default) fits a full Europe run with expanded topics into one day of the free
+OpenAlex allowance ($1 a day with a free key; estimate about 80%): it leaves out authors with a single
+field paper in the lists unless their profile lists a field topic, profiles with fewer than 5 works, the
+lists of topic batches with only adjacent or subfield topics, and the papers of people outside the best
+`max_per_country`. `allowance_mode: full` reads everything (estimate 125-150% of a day). With `max_run_cost_usd` it stops cleanly at that amount; it always stops cleanly when the daily
 allowance is used up. Run it again the next day to continue: everything already fetched is cached and free.
 
 LinkedIn is never scraped, because its terms forbid it. "Profile" in the LinkedIn column is a verified

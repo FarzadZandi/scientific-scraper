@@ -76,8 +76,11 @@ def cmd_run(cfg, args, log):
                        country_stats=finder.country_stats, estimate=finder.cost_estimate, more=finder.more)
     (out_dir / f"{name}.json").write_text(       # main list first, then 'More candidates' (field list_band)
         json.dumps(to_dicts(people) + to_dicts(finder.more), ensure_ascii=False, indent=1), encoding="utf-8")
+    if finder.below:
+        excel.write_below(finder.below, out_dir / f"{name}_below_the_line.csv")
     s = finder.http.stats
     log(f"Done: {len(people)} professors" + (f" and {len(finder.more)} more candidates" if finder.more else "")
+        + (f"; {len(finder.below):,} more below the line ({name}_below_the_line.csv)" if finder.below else "")
         + f" -> {xlsx}")
     log(f"Requests {s['requests']}, from cache {s['cache_hits']}, errors {s['errors']}, "
         f"OpenAlex cost ${s['openalex_cost_usd']:.4f}"

@@ -65,10 +65,13 @@ RECENT_PLACEMENT = "Institution from recent papers"
 EST_AUTHORS_PER_WORK = 1.7      # author groups per field work in a country's list
 EST_PLACED_SHARE = 0.35         # share of the listed authors placed in the country
 EST_PROFILES_PER_WORK = 2.0     # author-profile records per field work in all journals (summed over batches)
-EST_WORKS_PER_PERSON = {True: 25, False: 30}  # papers read per person (all their papers in the window, any topic)
+EST_WORKS_PER_PERSON = {True: 20, False: 30}  # papers read per person (all their papers in the window, any topic)
 EST_INSTITUTION_PAGES = 1.2     # pages per institution list and topic batch
-# (calibrated on the five benchmark runs of 30 Nov 2026, from the cached requests of each run)
+EST_PROFILES_PER_MIN_WORK = 0.09   # share of profile records lost per step of author_profiles_min_works above 3
+# (calibrated on the benchmark runs of 30 Nov 2026, from the cached requests of each run)
+ONE_DAY_SHARE = 0.9             # one-day mode aims at an estimate below this share of the daily allowance
 PRICE_USD = 0.0001              # one list, filter or group_by page
+DAILY_ALLOWANCE_USD = 1.0       # free OpenAlex allowance per day with a free key
 PAPER_GROUP_AUTHORS = 10        # authors per paper query: OpenAlex slows OR-lists of more than 10 values
 PAPER_GROUP_WORKS = 1200        # expected papers per paper query (12 pages of 100)
 PAPER_MAX_AUTHORS = 25          # mean authors per paper above which papers are read one person at a time
@@ -188,6 +191,18 @@ class Finder:
         self.inst_mode = _mode(disc.get("institution_lists", "auto"))
         self.inst_per_country = max(1, int(disc.get("institutions_per_country") or 20))
         self.lookup_min = max(1, int(disc.get("lookup_min_field_works") or 1))
+        # allowance_mode: one_day (default) leaves out the cheapest-to-lose parts so that a full Europe run
+        # fits one day of the free OpenAlex allowance; full reads everything and may need a second day.
+        mode = str(cfg.get("allowance_mode") or "one_day").strip().lower().replace("-", "_").replace(" ", "_")
+        self.one_day = mode not in ("full", "all")
+        self.allowance_mode = "one_day" if self.one_day else "full"
+        if self.one_day:
+            self.lookup_min = max(2, self.lookup_min)
+            self.profile_min_works = max(5, self.profile_min_works)
+        self.below: list[dict] = []     # everyone who passed the floors but is on neither sheet
+        # one-day mode: the author lists of topic batches that hold only adjacent or subfield topics are
+        # not read (people who publish only there have no core-topic paper and score low)
+        self.list_on = [not (self.one_day and self.tiered and bp[0] == 0) for bp in self.batch_parts]
         y1 = int(cfg.get("to_year") or date.today().year)
         self.recent_label = f"{y1 - 2}-{y1}"
         self.budget_hit = False
@@ -240,11 +255,33 @@ class Finder:
         return plan
 
     def enrich_count(self, cap: int) -> int:
-        """How many of a country's best-scored candidates get papers and ORCID read."""
+        """How many of a country's best-scored candidates get their papers read."""
         v = self.cfg.get("enrich_per_country", "auto")
         if str(v).strip().lower() in ("auto", "", "none"):
-            return int(math.ceil(cap * 1.2)) + 10 if cap > 0 else 300
+            if cap <= 0:
+                return 300
+            return cap if self.one_day else int(math.ceil(cap * 1.2)) + 10
         return max(0, int(v))
+
+    def orcid_count(self, cap: int) -> int:
+        """How many of a country's best-scored candidates get ORCID read (free): auto = everyone who can
+        reach the main sheet or 'More candidates'."""
+        v = (self.cfg.get("enrich") or {}).get("orcid_per_country", "auto")
+        if str(v).strip().lower() in ("auto", "", "none"):
+            return self.enrich_count(cap) + (self.more_max if cap > 0 else 0)
+        return max(0, int(v))
+
+    def keep_count(self, cap: int) -> int:
+        """Candidates per country kept as full records after discovery (the rest go below the line)."""
+        if cap <= 0:
+            return 0
+        return max(self.orcid_count(cap), self.enrich_count(cap), int(math.ceil(cap * 1.5)) + self.more_max)
+
+    def _below_row(self, p: Professor, why: str) -> dict:
+        return {"country_code": p.country_code, "country": p.country, "name": p.name, "openalex_id": p.openalex_id,
+                "orcid": p.orcid, "institution": p.institution, "institution_id": p.institution_id,
+                "supervisor_score": p.supervisor_score, "field_works": p.field_works, "h_index": p.h_index,
+                "rank": p.rank, "found_by": p.found_by, "why_below": why}
 
     # ------------------------------------------------------------------ helpers
     def _field_share(self, author: dict) -> float:
@@ -280,6 +317,24 @@ class Finder:
             self.batch_parts.append((sum(1 for t in tids if self.core_topic.get(t, True)) / n,
                                      sum(self.sw.get(t, 1.0) for t in tids if self.core_topic.get(t, True)) / n,
                                      sum(self.sw.get(t, 1.0) for t in tids if not self.core_topic.get(t, True)) / n))
+
+    def mode_text(self) -> str:
+        """One plain sentence for the log and the workbook: which allowance mode ran and what it left out."""
+        if not self.one_day:
+            return ("Allowance mode: full. Every author list is read; a big run can need more than one day of "
+                    "the free OpenAlex allowance and then stops cleanly; run it again the next day to finish "
+                    "from the cache.")
+        left = [f"authors with a single field paper in the author lists, unless their OpenAlex profile lists a "
+                f"field topic (lookup_min_field_works {self.lookup_min})",
+                f"author profiles with fewer than {self.profile_min_works} works in total",
+                "the papers of people outside each country's best max_per_country (they keep the counts from "
+                "the lists)"]
+        off = sum(1 for on in self.list_on if not on)
+        if off:
+            left.append(f"the author lists of {off} of {len(self.list_on)} topic batches that hold only adjacent "
+                        "or subfield topics (people who publish only there and have no core topic in their profile)")
+        return ("Allowance mode: one day (to fit a full Europe run into one day of the free OpenAlex allowance). "
+                "Left out: " + "; ".join(left) + ". Set allowance_mode: full to include them.")
 
     def _anchor_topics(self) -> list[str]:
         """With topic tiers: the core topics with the top weight (at most 10), the centre of the field."""
@@ -508,6 +563,9 @@ class Finder:
                  f"(author lists ${e['lists']:.2f}, author records ${e['records']:.2f}, author profiles "
                  f"${e['profiles']:.2f}, papers ${e['papers']:.2f}, other ${e['other']:.2f})"
                  + (f"; budget left today ${left:.2f}" if left is not None else ""))
+        if self.one_day and e["total"] > ONE_DAY_SHARE * (DAILY_ALLOWANCE_USD if self.oa.api_key else 0.1):
+            self.log(f"One-day mode: this run is still estimated above {100 * ONE_DAY_SHARE:.0f}% of the daily "
+                     "allowance; it stops cleanly when the allowance is used up and continues the next day.")
         if left is not None and e["total"] > left:
             self.log("This may be more than today's budget. The run stops cleanly when the budget runs out; "
                      "run it again tomorrow to finish from the cache.")
@@ -519,7 +577,7 @@ class Finder:
         all_volumes = all_volumes or volumes
         req = {"lists": 2 * len(self.batches), "records": 0, "profiles": 0, "papers": 0, "other": 0}
         for _g, cc, cap in plan:
-            w = volumes.get(cc) or []
+            w = [x for x, on in zip(volumes.get(cc) or [], self.list_on) if on]
             groups = [EST_AUTHORS_PER_WORK * x for x in w]
             if key:
                 req["lists"] += sum(max(1, math.ceil(g / 200)) for g in groups)
@@ -532,7 +590,9 @@ class Finder:
             req["records"] += math.ceil(distinct * (0.4 if self.lookup_min > 1 else 1.0) / 100)
             if self.profiles_on:
                 wa = [x * bp[0] for x, bp in zip(all_volumes.get(cc) or w, self.batch_parts)]   # core topics only
-                req["profiles"] += (max(len(self.profile_batches), math.ceil(EST_PROFILES_PER_WORK * sum(wa) / 100))
+                fewer = max(0.5, 1 - EST_PROFILES_PER_MIN_WORK * max(0, self.profile_min_works - 3))
+                req["profiles"] += (max(len(self.profile_batches),
+                                        math.ceil(EST_PROFILES_PER_WORK * fewer * sum(wa) / 100))
                                     if key else len(self.profile_batches))
             cands = EST_PLACED_SHARE * distinct
             e = min(cands, self.enrich_count(cap))
@@ -606,6 +666,8 @@ class Finder:
         st.update(cap=cap, complete=True, pages=0, institution_lists=0, profiles=0, group=group,
                   journals="core" if core else "all")
         for b, (tids, _w) in enumerate(self.batches):
+            if not self.list_on[b]:
+                continue
             groups, ok, pages = self.oa.author_groups(tids, y0, y1, core, country=cc, max_pages=self.max_pages)
             st["pages"] += pages
             st["complete"] = st["complete"] and ok
@@ -616,6 +678,8 @@ class Finder:
             insts = self._field_institutions(cc, core)
             for _name, ids in insts:
                 for b, (tids, _w) in enumerate(self.batches):
+                    if not self.list_on[b]:
+                        continue
                     groups, _ok, pages = self.oa.author_groups(tids, y0, y1, core, institutions=ids,
                                                                max_pages=self.max_pages)
                     st["pages"] += pages
@@ -689,12 +753,18 @@ class Finder:
             cands.append(p)
         self._prune_records()
         cands.sort(key=score_order)
-        keep = cands if cap <= 0 else cands[: max(self.enrich_count(cap), int(math.ceil(cap * 1.5))) + self.more_max]
+        n_keep = self.keep_count(cap)
+        keep = cands if not n_keep else cands[:n_keep]
         for pos, p in enumerate(cands, 1):
             if p.openalex_id in self.watch:
                 self._w(p.openalex_id, f"{cc}: placed at {p.institution}, first score {p.supervisor_score} "
-                                       f"(#{pos} of {len(cands)}){'' if pos <= len(keep) else ', not kept'}")
-        st.update(authors_in_lists=len(set(counts) | profile_ids), placed=placed, passed=len(cands), kept=len(keep))
+                                       f"(#{pos} of {len(cands)})" + ("" if pos <= len(keep) else
+                                       ", below the line (papers and ORCID not read)"))
+        for p in cands[len(keep):]:     # nobody who passed the floors is lost: they are listed below the line
+            self.below.append(self._below_row(p, "first score below the best "
+                                              f"{len(keep):,} of the country (papers and ORCID not read)"))
+        st.update(authors_in_lists=len(set(counts) | profile_ids), placed=placed, passed=len(cands), kept=len(keep),
+                  below_unread=len(cands) - len(keep))
         by = defaultdict(int)
         for p in cands:
             for k in p.found_by.split(" + "):
@@ -813,8 +883,10 @@ class Finder:
             except BudgetExhausted as exc:
                 self._stopped(exc)
         if en.get("orcid", True):
-            people = [p for lst in todo.values() for p in lst if p.orcid]
-            self.log(f"ORCID records to read: {len(people):,}")
+            orcid_todo = {cc: lst[: self.orcid_count(self.country_stats[cc]["cap"])] for cc, lst in kept.items()}
+            people = [p for lst in orcid_todo.values() for p in lst if p.orcid]
+            self.log(f"ORCID records to read (free; everyone who can reach the main list or 'More candidates'): "
+                     f"{len(people):,}")
             for k, p in enumerate(people, 1):
                 s = self.orcid.summary(p.orcid)
                 cur = s.get("current") or {}
@@ -829,6 +901,9 @@ class Finder:
                     p.website = hp
                 if k % 200 == 0:
                     self.log(f"  ORCID {k:,}/{len(people):,}")
+            for lst in orcid_todo.values():
+                for p in lst:
+                    p._orcid_read = True
         for lst in todo.values():
             for p in lst:
                 p.details_read = bool(getattr(p, "_papers_read", False) or en.get("orcid", True))
@@ -844,6 +919,7 @@ class Finder:
                 p.rank, p.rank_source = seniority(p.role_title, p.h_index, p.first_year, p.works_count)
                 if p.rank_source == "ORCID role title" and p.rank in self.excluded:
                     excluded += 1
+                    self.below.append(self._below_row(p, f"ORCID states {p.rank} (exclude_ranks)"))
                     self._w(p.openalex_id, f"{cc}: removed, ORCID rank {p.rank}")
                     continue
                 if getattr(p, "_papers_none", False):
@@ -870,8 +946,14 @@ class Finder:
             below = [p for p in everyone if id(p) not in main and p.list_band != "More candidates"]
             for p in below:
                 self._w(p.openalex_id, f"{cc}: below the line, score {p.supervisor_score}")
+                self.below.append(self._below_row(
+                    p, f"score below {self.more_min:g}" if p.supervisor_score < self.more_min else
+                    (f"score below {self.min_score:g} and beyond the {self.more_max:,} more candidates"
+                     if p.supervisor_score < self.min_score else
+                     f"beyond the cap of {cap} and the {self.more_max:,} more candidates")))
             st.update(excluded=excluded, profile_only_after_papers=dropped, shown=len(final), more=len(more),
-                      below_line=len(below), passed_final=st.get("passed", 0) - excluded)
+                      below_line=len(below) + excluded + st.get("below_unread", 0),
+                      passed_final=st.get("passed", 0))
             self.log(f"{countries.name(cc)}: {len(final):,} listed"
                      + (f" (score {self.min_score:g}+, cap {cap})" if cap > 0 else f" (score {self.min_score:g}+, no cap)")
                      + (f", {len(more):,} more candidates" if more else "")
@@ -963,6 +1045,8 @@ class Finder:
         if not plan:
             return []
         self.planned = {cc for _g, cc, _c in plan}
+        self.log(self.mode_text())
+        self.notes.append(self.mode_text())
         try:
             return self._run(plan)
         finally:

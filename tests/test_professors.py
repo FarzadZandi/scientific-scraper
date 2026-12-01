@@ -154,6 +154,9 @@ assert row[bc.index("Passed the floors")] == 4 and row[bc.index("Shown (after th
 from professor_finder import scoring  # noqa: E402
 assert scoring.seniority("", 40, 1970, 300)[0] == "Likely emeritus (est.)"
 assert scoring.seniority("Professor of History", 40, 1970, 300)[0] == "Professor"
+# a visiting or adjunct post says little about the main post: the rank stays an estimate
+assert scoring.seniority("Visiting Professor", 25, 2000, 100) == ("Likely professor (est.) | ORCID: Visiting Professor",
+                                                                 "Estimated + ORCID")
 _s, _parts, _pen = scoring.supervisor_score({"rank": "Likely emeritus (est.)", "rank_source": "Estimated from publication record",
                                              "excluded": ["Emeritus / retired"], "share_w": 1, "wfw": 20, "h": 40},
                                             scoring.score_settings({}))
@@ -366,7 +369,7 @@ w.roles = {"0000-0000-0000-0001": "Professor of Entrepreneurship", "0000-0000-00
 
 
 def world_finder(extra: str = "", countries=("DE", "AT"), cap=0, key="test-key", cost=0.0001, weights=None, world=None,
-                 tiers=None, bands=False):
+                 tiers=None, bands=False, allowance="full"):
     world = world or w
     d = Path(tempfile.mkdtemp(dir=tmp))
     (d / "professors_config.yaml").write_text(
@@ -380,6 +383,8 @@ def world_finder(extra: str = "", countries=("DE", "AT"), cap=0, key="test-key",
         c["topic_weight"] = weights
     if tiers:
         c["topic_tier"] = tiers
+    if allowance and "allowance_mode" not in extra:
+        c["allowance_mode"] = allowance             # most checks read every list; 2p checks one_day
     if not bands:                                   # most checks look at everyone who passed the floors
         c["min_supervisor_score"], c["more_candidates"] = 0, {"max_per_country": 0}
     lines = []
@@ -640,6 +645,44 @@ assert "More candidates" in bc and "Below the line" in bc
 dump = to_dicts(people) + to_dicts(fi.more)
 assert dump[-1]["list_band"] == "More candidates" and dump[0]["list_band"] == ""
 print("2o OK: list bands")
+
+# ---------------------------------------------------------------- 2p. nobody who passes the floors is lost
+fi, c, log = world_finder("core_journals_only: false\nenrich_per_country: 1\nenrich:\n  orcid_per_country: 1\n"
+                          "min_supervisor_score: 0\nmore_candidates:\n  max_per_country: 0\n",
+                          countries=("DE",), cap=1, bands=True)
+people = fi.run()
+st = fi.country_stats["DE"]
+assert st["kept"] == 2 and st["below_unread"] == st["passed"] - 2, st
+seen_ids = [p.openalex_id for p in people] + [p.openalex_id for p in fi.more] + [r["openalex_id"] for r in fi.below]
+assert len(seen_ids) == len(set(seen_ids)) == st["passed"], (seen_ids, st["passed"])
+assert st["shown"] + st["more"] + st["below_line"] == st["passed"]
+assert any("papers and ORCID not read" in r["why_below"] for r in fi.below)
+fi3, _c, _l = world_finder("core_journals_only: false\n", countries=("DE",), bands=True)
+fi3.run()
+assert any(r["name"] == "Peter Phd" and r["why_below"].startswith("ORCID states PhD candidate") for r in fi3.below), \
+    "ORCID-removed people are listed below the line too"
+csvp = excel.write_below(fi.below, Path(tempfile.mkdtemp(dir=tmp)) / "x_below_the_line.csv")
+head = csvp.read_text(encoding="utf-8-sig").splitlines()
+assert head[0].startswith("Country,Name,Institution,Supervisor score,Why below the line") and len(head) == len(fi.below) + 1
+print("2p OK: below the line")
+
+# ---------------------------------------------------------------- 2q. allowance mode
+wts = {t: 1.0 for t in F}
+wts[F[2]] = wts[F[11]] = 0.6
+tiers = {**{t: "core" for t in F}, F[2]: "adjacent", F[11]: "adjacent"}    # the second batch holds only these
+fi, c, log = world_finder("core_journals_only: false\n", countries=("DE",), weights=wts, tiers=tiers, allowance="one_day")
+people = fi.run()
+everyone = {p.name for p in people} | {p.name for p in fi.more} | {r["name"] for r in fi.below}
+assert fi.one_day and fi.list_on == [True, False] and fi.lookup_min == 2, (fi.list_on, fi.lookup_min)
+assert "Max Mover" not in everyone, "publishes only in an adjacent topic: left out in one-day mode"
+assert any(m.startswith("Allowance mode: one day") and "1 of 2 topic batches" in m and "single field paper" in m
+           for m in log), log[:3]
+fi2, c, log2 = world_finder("core_journals_only: false\nallowance_mode: full\n", countries=("DE",), weights=wts, tiers=tiers,
+                            allowance=None)
+got2 = by_name(fi2.run())
+assert not fi2.one_day and "Max Mover" in got2 and any(m.startswith("Allowance mode: full") for m in log2)
+assert fi2.estimate(["DE"])["requests"]["lists"] >= fi.estimate(["DE"])["requests"]["lists"]
+print("2q OK: allowance mode")
 
 print("OK")
 shutil.rmtree(tmp, ignore_errors=True)

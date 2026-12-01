@@ -35,10 +35,17 @@ country_groups:
     # Rows per country on the main sheet, after sorting by Supervisor score. 0 = no limit.
     max_per_country: 300
 
+# one_day (default): a full Europe run fits one day of the free OpenAlex allowance ($1 with a free key). It
+# leaves out authors with a single field paper in the lists (unless their profile lists a field topic),
+# author profiles with fewer than 5 works, the lists of topic batches that hold only adjacent or subfield
+# topics, and the papers of people outside each country's best max_per_country. The log says so.
+# full: reads everything; a big run then stops cleanly at the allowance and continues the next day.
+allowance_mode: one_day
+
 # The main sheet lists people with at least this Supervisor score (and at most max_per_country).
 min_supervisor_score: 50
-# The next band goes on the sheet "More candidates" (0 rows = no such sheet). Everyone else is only
-# counted on "By country" as "Below the line".
+# The next band goes on the sheet "More candidates" (0 rows = no such sheet). Everyone else who passed
+# the floors is counted on "By country" as "Below the line" and listed in <workbook>_below_the_line.csv.
 more_candidates:
   min_score: 35
   max_per_country: 1000
@@ -100,6 +107,9 @@ discovery:
 enrich_per_country: auto
 enrich:
   orcid: true
+  # ORCID (free) for this many of each country's best-scored people; auto = everyone who can reach the
+  # main list or "More candidates" (papers are read for fewer: enrich_per_country)
+  orcid_per_country: auto
   wikidata: true
   key_papers: true
   # Show the newest field paper. It comes from the same paper query, so it costs nothing extra.

@@ -128,6 +128,26 @@ def _people_sheet(ws, people: list, from_year):
     ws.auto_filter.ref = f"A1:{get_column_letter(len(COLUMNS))}{max(2, len(people) + 1)}"
 
 
+BELOW_COLUMNS = [("Country", "country"), ("Name", "name"), ("Institution", "institution"),
+                 ("Supervisor score", "supervisor_score"), ("Why below the line", "why_below"),
+                 ("Field papers", "field_works"), ("h-index", "h_index"), ("Rank", "rank"), ("Found by", "found_by"),
+                 ("OpenAlex", "openalex_id"), ("ORCID", "orcid"), ("Institution ID", "institution_id")]
+
+
+def write_below(rows: list[dict], path: Path) -> Path:
+    """Everyone who passed the floors but is on neither sheet, as a light CSV (opens in Excel)."""
+    import csv
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = sorted(rows, key=lambda r: (r.get("country") or "", -int(r.get("supervisor_score") or 0), r.get("name") or ""))
+    with path.open("w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow([h for h, _k in BELOW_COLUMNS])
+        for r in rows:
+            w.writerow([r.get(k, "") for _h, k in BELOW_COLUMNS])
+    return path
+
+
 def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
           country_stats: dict | None = None, estimate: dict | None = None, more: list | None = None) -> Path:
     path = Path(path)
@@ -230,8 +250,9 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
         f"{float(cfg.get('min_supervisor_score', 50) or 0):g} (at most max_per_country). 'More candidates' is the "
         f"next band (score {float((cfg.get('more_candidates') or {}).get('min_score', 35) or 0):g} and up, at most "
         f"{int((cfg.get('more_candidates') or {}).get('max_per_country', 1000) or 0)} per country); papers and ORCID "
-        "were read only for the best-scored, so check these by hand. Everyone else is counted on 'By country' "
-        "as 'Below the line'.",
+        "were read only for the best-scored, so check these by hand. Everyone else who passed the floors is "
+        "counted on 'By country' as 'Below the line' and listed, with the reason, in the file "
+        "<this file's name>_below_the_line.csv next to this workbook.",
         "Found by: 'country list' = among all authors of the field's papers with an author in the country; "
         "'institution list' = among the authors at the country's most active institutions (institution database); "
         "'author profiles' = the OpenAlex profile lists a field topic and a last known institution in the country.",

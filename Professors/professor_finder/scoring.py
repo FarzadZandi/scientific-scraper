@@ -12,6 +12,8 @@ from .linkedin import fold
 ROLE_RULES = [
     ("Emeritus / retired", r"emerit|retired|im ruhestand|pensioner"),
     ("PhD candidate", r"\bph\.?d\.? (candidate|student|fellow|researcher)|\bdoctoral (candidate|student|researcher)|\bdoktorand|\bpromovend|\bdoctorant|\bdottorand|\bdoctorand"),
+    # visiting, adjunct and honorary posts say little about the person's main post: the rank stays an estimate
+    ("Visiting / adjunct", r"\bvisiting|\badjunct|\bhonorary|guest (prof|lectur|research)|gastprof|gastwissensch|lehrbeauftragt|\baffiliated prof"),
     ("Associate professor / senior lecturer", r"associate prof|assoc\.? prof|senior lecturer|\breader\b|\bdocent\b|\bdozent|\bw2\b|apl\.? prof|ausserplanm|professeur associe|professore associato|profesor titular|universitetslektor|\blektor\b|maitre de conferences|forsteamanuensis|førsteamanuensis"),
     ("Assistant professor / lecturer", r"assistant prof|asst\.? prof|junior ?prof|juniorprofessor|tenure[- ]track|\bw1\b|\blecturer\b|ricercatore|profesor ayudante|adjunkt|universitetsadjunkt"),
     ("Professor", r"\bprof|chair|lehrstuhl|\bw3\b|ordinari|universitatsprofessor|universitaetsprofessor|hochschullehrer|catedratic|professeur|professore|profesor"),
@@ -67,7 +69,7 @@ def estimate_seniority(h_index: int, career_years: int | None, works: int) -> st
 def seniority(role_title: str, h_index: int, first_year: int | None, works: int) -> tuple[str, str]:
     """Return (rank label, source)."""
     label = classify_role(role_title)
-    if label and label not in ("Other (see role title)", "Leadership / other"):
+    if label and label not in ("Other (see role title)", "Leadership / other", "Visiting / adjunct"):
         return label, "ORCID role title"
     career = (date.today().year - first_year) if first_year else None
     est = estimate_seniority(h_index or 0, career, works or 0)
