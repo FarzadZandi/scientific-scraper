@@ -11,6 +11,7 @@ for folder in ("_tools", "Positions websites", "Professors"):
     sys.path.insert(0, str(ROOT / folder))
 
 from setup_project import configure
+from scraper_app import defaults
 from position_scraper.adapters.jsonld_sites import JsonLdListing
 from position_scraper.models import Position
 from position_scraper.profile import Profile
@@ -33,7 +34,13 @@ with TemporaryDirectory() as temp:
             cfg = config.load(created[0])
             assert cfg["topic_ids"] == ["T12345"]
             assert cfg["country_groups"][0]["countries"] == ["NO", "GB"]
+            # new users: 300 people per country on the main list, journals decided per country
+            assert cfg["country_groups"][0]["max_per_country"] == defaults.PEOPLE_PER_COUNTRY == 300
+            assert cfg["core_journals_only"] == "auto"
             assert isinstance(cfg["to_year"], int)
+            text = created[0].read_text(encoding="utf-8")
+            assert "# Supervisor score (0-100)" in text and "max_per_country: 40" not in text   # comments stay
+            assert "# weight: [terms]; title hits count twice." in created[1].read_text(encoding="utf-8")
     profile = Profile(root / "Positions websites/profiles/my_field.yaml")
     assert profile.keep(profile.evaluate(Position("source", "name", "PhD in medieval history", "https://example.org")))
     assert not profile.keep(profile.evaluate(Position("source", "name", "PhD in chemistry", "https://example.org")))
@@ -58,7 +65,7 @@ assert "find_topics.bat" in log.call_args.args[0]
 with TemporaryDirectory() as temp:
     quick_config = {
         "topic_ids": ["T12345"], "output_dir": temp,
-        "country_groups": [{"countries": ["NO", "GB"], "max_per_country": 40}],
+        "country_groups": [{"countries": ["NO", "GB"], "max_per_country": 300}],
     }
     with patch("professor_finder.__main__.Finder") as finder, patch("professor_finder.excel.write"):
         instance = finder.return_value
@@ -68,5 +75,11 @@ with TemporaryDirectory() as temp:
         assert cmd_run(quick_config, SimpleNamespace(countries=None, quick=True, offline=False), log) == 0
         instance.run.assert_called_once_with(only_countries=["NO", "GB"])
         assert finder.call_args.args[0]["country_groups"][0]["max_per_country"] == 5
-        assert quick_config["country_groups"][0]["max_per_country"] == 40
+        assert quick_config["country_groups"][0]["max_per_country"] == 300
+raw = (ROOT / "Setup.bat").read_bytes()
+assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), "Setup.bat needs CRLF line ends"
+bat = raw.decode("ascii")
+assert 'set "PATH=%SystemRoot%\\System32;' in bat and 'set "ROOT=%CD%"' in bat
+assert '"%ROOT%\\_tools\\ensure_env.bat"' in bat and '"%ROOT%\\_tools\\setup_project.py"' in bat
+assert "-m scraper_app" in bat and "%~dp0_tools" not in bat
 print("Setup, topic lookup and position queries passed for a history profile.")

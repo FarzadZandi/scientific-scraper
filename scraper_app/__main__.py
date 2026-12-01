@@ -3,18 +3,33 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import threading
 import tkinter as tk
 import webbrowser
+from pathlib import Path
 from tkinter import messagebox, ttk
 
-from .workspace import Workspace, config, countries, explicit_countries, flattened_terms, has_automatic_countries, terms
+import yaml
+
+from . import field
+from .workspace import (Workspace, config, daily_allowance, estimate_text, explicit_countries, flattened_terms,
+                        has_automatic_countries, own_keywords, percent, results_summary, results_text, terms,
+                        translation_record, usage_text)
+from professor_finder import countries
 
 
 BG, WHITE, NAVY = "#EDF2F8", "#FFFFFF", "#172744"
 TEXT, MUTED, BORDER = "#18263D", "#51637B", "#D8E3EF"
 BLUE, BLUE_DARK, PALE = "#3659CF", "#2847B4", "#E8EFFF"
+OFF = "#8A97AB"
 FONT = "Segoe UI"
+WRAP = 760
+KEY_URL = "https://openalex.org/settings/api"
+JOURNAL_LABELS = {"auto": "Automatic", "core": "Core journals only", "all": "All journals"}
+ALLOWANCE_LABELS = {"one_day": "Finish in one day", "full": "Full search (may continue tomorrow)"}
+KEY_HELP = ("The OpenAlex key is free and needs no payment card. The dollar figures in the activity log count a free "
+            "daily allowance ($1 a day with the key), not a charge.")
 
 
 def label(parent, value, size=11, color=TEXT, bold=False, bg=WHITE, **kwargs):
@@ -34,10 +49,10 @@ def entry(parent, variable, **kwargs):
     return ttk.Entry(parent, textvariable=variable, font=(FONT, 11), **kwargs)
 
 
-def field(parent, title, hint=None):
+def field_title(parent, title, hint=None):
     label(parent, title, bold=True).pack(anchor="w", pady=(10, 2))
     if hint:
-        label(parent, hint, color=MUTED, size=10, wraplength=750).pack(anchor="w", pady=(0, 5))
+        label(parent, hint, color=MUTED, size=10, wraplength=WRAP).pack(anchor="w", pady=(0, 5))
 
 
 def card(parent):
@@ -57,6 +72,57 @@ def listbox(parent, height):
     return items
 
 
+def table(parent, columns, height, show="headings", selectmode="browse"):
+    """A Treeview with a scrollbar: columns are (name, title, width)."""
+    frame = tk.Frame(parent, bg=WHITE)
+    view = ttk.Treeview(frame, columns=[c[0] for c in columns], show=show, height=height, selectmode=selectmode)
+    for name, title, width in columns:
+        view.heading(name, text=title, anchor="w")
+        view.column(name, width=width, minwidth=50, stretch=True, anchor="w")
+    scroll = ttk.Scrollbar(frame, command=view.yview)
+    view.config(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    view.pack(side="left", fill="both", expand=True)
+    return frame, view
+
+
+def progress_text(line, has_key):
+    """A short status for a log line of a run, or ''."""
+    body = line[9:] if re.match(r"\d\d:\d\d:\d\d ", line or "") else (line or "")
+    estimate = estimate_text(body, has_key)
+    if estimate:
+        return estimate
+    match = re.match(r"\[(\d+)/(\d+)\] ([^:]+):", body)
+    if match:
+        return f"Searching {match.group(3)} ({match.group(1)} of {match.group(2)} countries)…"
+    if body.startswith("Stopped:"):
+        return "Stopped early: run the search again (tomorrow, if the allowance is used up) to continue."
+    if "Reading " in body:
+        return body.strip()
+    return ""
+
+
+class Collapsible:
+    def __init__(self, parent, title, opened=False):
+        self.title = title
+        self.frame = card(parent)
+        self.header = tk.Button(self.frame, command=self.flip, font=(FONT, 13, "bold"), bg=WHITE, fg=TEXT, bd=0,
+                                relief="flat", anchor="w", cursor="hand2", activebackground=WHITE,
+                                activeforeground=BLUE_DARK, highlightthickness=0)
+        self.header.pack(fill="x")
+        self.body = tk.Frame(self.frame, bg=WHITE)
+        self.opened = not opened
+        self.flip()
+
+    def flip(self):
+        self.opened = not self.opened
+        self.header.config(text=("▾  " if self.opened else "▸  ") + self.title)
+        if self.opened:
+            self.body.pack(fill="x", pady=(6, 0))
+        else:
+            self.body.pack_forget()
+
+
 class App:
     def __init__(self, root, workspace=None):
         self.root = root
@@ -66,6 +132,11 @@ class App:
         self.root.minsize(875, 570)
         self.root.configure(bg=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        style = ttk.Style(self.root)
+        style.configure("Treeview", font=(FONT, 10), rowheight=24)
+        style.configure("Treeview.Heading", font=(FONT, 10, "bold"))
+        style.configure("White.TRadiobutton", background=WHITE, font=(FONT, 10))
+        style.configure("White.TCheckbutton", background=WHITE, font=(FONT, 10))
         self.actions, self.logs = [], []
         self.run_rows = {}
         self.messages = queue.Queue()
@@ -77,26 +148,83 @@ class App:
         self.layout()
         self.show("Professors")
         self.root.after(100, self.receive)
+        self.root.after(400, self.load_results)
 
+    # ------------------------------------------------------------------ state
     def load(self):
         prof = self.workspace.load_professors()
-        _, self.selected, _ = config.flatten_topics(prof.get("topics"))
-        self.selected = dict(self.selected)
+        view = self.workspace.professor_view(prof)
+        self.topics = field.saved_topics(prof)
+        self.translations = field.translations_from_config(prof)
+        self.pending = None
+        self.topics_dirty = self.translations_dirty = False
+        self.field_details = view["field_workbook"]
+        self.field_keywords = tk.StringVar(value=", ".join(view["field_keywords"]))
+        self.field_status = tk.StringVar(value=self.saved_field_text(view))
+        self.journal_note = tk.StringVar(value="")
         self.picked_countries = explicit_countries(prof)
         self.auto_countries = has_automatic_countries(prof)
         self.countries_changed = False
         self.fit = tk.StringVar(value=", ".join(flattened_terms(prof.get("fit_terms"))))
-        self.core = tk.BooleanVar(value=prof.get("core_journals_only", True))
+        self.journals = tk.StringVar(value=JOURNAL_LABELS[view["journals"]])
+        self.loaded_people = view["people"]
+        self.people = tk.StringVar(value=str(view["people"]))
+        self.people_note = tk.StringVar(value=self.people_text(view["varied"]))
+        self.allowance_supported = self.workspace.allowance_supported()
+        self.allowance = tk.StringVar(value=view["allowance_mode"])
         self.key = tk.StringVar(value=prof.get("openalex_api_key") or "")
+        self.usage = self.workspace.last_run_usage()
+        self.usage_var = tk.StringVar(value=usage_text(self.usage))
+        self.results = None
+        self.results_var = tk.StringVar(value="")
+        self.trans_title = tk.StringVar(value="")
+        self.trans_edit = tk.StringVar(value="")
         settings, _, position = self.workspace.load_positions()
         self.workbooks = self.workspace.latest_workbooks(prof, settings)
         self.field_name = tk.StringVar(value=position.get("name") or "")
-        self.position_terms = tk.StringVar(value=", ".join(flattened_terms(position.get("keywords"))))
+        self.position_terms = tk.StringVar(value=", ".join(own_keywords(position)))
+        self.use_translations = tk.BooleanVar(value=translation_record(position).get("use", True) is not False)
+        self.position_translations = tk.StringVar(value="")
         self.scope = tk.StringVar(value="Europe" if settings.get("country_scope") == "europe" else "Worldwide")
         self.query = tk.StringVar()
-        self.topic_status = tk.StringVar(value="Search by subject, then add the topics that fit.")
-        self.results = {}
+        self.topic_status = tk.StringVar(value="Search OpenAlex topics by name, then add the ones that fit.")
+        self.found = {}
+        self.discovery_terms = tk.StringVar()
+        self.auto_terms = ""
+        self.prefill_positions(view["field_keywords"])
 
+    def prefill_positions(self, keywords):
+        """A PhD search without keywords starts from the field keywords (saved only when the user saves it)."""
+        if keywords and not terms(self.position_terms.get()):
+            self.position_terms.set(", ".join(keywords))
+            if not self.field_name.get().strip():
+                self.field_name.set(", ".join(keywords[:3]))
+
+    def saved_field_text(self, view):
+        used = sum(1 for t in self.topics if t.use)
+        if view["field_keywords"]:
+            return (f"Your saved field: {', '.join(view['field_keywords'])} ({used} topics). Change the keywords and "
+                    "choose Build my field to rebuild it.")
+        if used:
+            return (f"{used} topics chosen by hand are used. Type your keywords and choose Build my field to find "
+                    "the topics of your field.")
+        return ("Type your keywords and choose Build my field. It takes about a minute and uses about 2% of a day's "
+                "free allowance with a free key.")
+
+    @staticmethod
+    def people_text(varied):
+        if not varied:
+            return ""
+        return ("Your settings use different numbers per country group (" + ", ".join(f"{n} {c}" for n, c in varied)
+                + "). A new number here applies to all of them.")
+
+    def journal_value(self):
+        return next((k for k, v in JOURNAL_LABELS.items() if v == self.journals.get()), "auto")
+
+    def has_key(self):
+        return bool(self.key.get().strip())
+
+    # ------------------------------------------------------------------ layout
     def layout(self):
         sidebar = tk.Frame(self.root, bg=NAVY, width=220, padx=18, pady=24)
         sidebar.pack(side="left", fill="y")
@@ -124,7 +252,7 @@ class App:
         self.open_button.pack(side="right")
         button(status_bar, "Activity log", self.show_activity).pack(side="right", padx=(6, 10))
         self.progress = ttk.Progressbar(status_bar, length=60, mode="indeterminate")
-        self.status_label = label(status_bar, "", size=10, color=MUTED, bg=BG, textvariable=self.status, wraplength=275)
+        self.status_label = label(status_bar, "", size=10, color=MUTED, bg=BG, textvariable=self.status, wraplength=420)
         self.status_label.pack(side="left", fill="x")
 
         scroll = ttk.Scrollbar(main)
@@ -143,13 +271,16 @@ class App:
         }
 
     def scroll(self, event):
-        if event.widget.winfo_toplevel() is self.root and event.widget.winfo_class() != "Listbox":
+        widget = event.widget
+        if not hasattr(widget, "winfo_toplevel") or widget.winfo_toplevel() is not self.root:
+            return
+        if widget.winfo_class() not in ("Listbox", "Treeview", "Text"):
             self.canvas.yview_scroll(-int(event.delta / 120), "units")
 
     def page(self, parent, title, subtitle):
         page = tk.Frame(parent, bg=BG, padx=2)
         label(page, title, 26, TEXT, True, BG).pack(anchor="w")
-        label(page, subtitle, 11, MUTED, bg=BG, wraplength=625).pack(anchor="w", pady=(4, 12))
+        label(page, subtitle, 11, MUTED, bg=BG, wraplength=700).pack(anchor="w", pady=(4, 12))
         return page
 
     def action(self, parent, title, command, primary=False):
@@ -157,109 +288,435 @@ class App:
         self.actions.append(b)
         return b
 
-    def professor_page(self, parent):
-        page = self.page(parent, "Find professors", "Choose research topics and countries. The app builds an Excel list of researchers and their work.")
-        search = card(page)
-        search.pack(fill="x", pady=(0, 10))
-        label(search, "1  Choose research topics", 13, TEXT, True).pack(anchor="w", pady=(0, 5))
-        search_row = tk.Frame(search, bg=WHITE)
-        search_row.pack(fill="x")
-        query = entry(search_row, self.query)
-        query.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        query.bind("<Return>", lambda _: self.search_topics())
-        self.action(search_row, "Find topics", self.search_topics, True).pack(side="right")
-        label(search, "", size=10, color=MUTED, textvariable=self.topic_status, wraplength=600).pack(anchor="w", pady=5)
-        columns = tk.Frame(search, bg=WHITE)
-        columns.pack(fill="x")
-        columns.columnconfigure((0, 1), weight=1, uniform="topics")
-        left = tk.Frame(columns, bg=WHITE)
-        right = tk.Frame(columns, bg=WHITE)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
-        right.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
-        label(left, "Search results", size=10, bold=True).pack(anchor="w")
-        label(right, "Selected topics", size=10, bold=True).pack(anchor="w")
-        self.found_list = listbox(left, 5)
-        self.selected_list = listbox(right, 5)
-        self.found_list.bind("<Double-Button-1>", lambda _: self.add_topics())
-        btn_row = tk.Frame(search, bg=WHITE)
-        btn_row.pack(fill="x", pady=(6, 0))
-        button(btn_row, "Add selected topics", self.add_topics).pack(side="left")
-        button(btn_row, "Remove selected topics", self.remove_topics).pack(side="right")
-        self.refresh_topics()
+    def slot(self, page):
+        frame = tk.Frame(page, bg=BG)
+        frame.pack(fill="x")
+        return frame
 
+    # ------------------------------------------------------------------ professors page
+    def professor_page(self, parent):
+        page = self.page(parent, "Find professors", "Describe your field in a few keywords and choose countries. The "
+                         "app finds the research topics of your field and lists researchers, best potential "
+                         "supervisors first.")
+        self.field_card(page)
+        self.translation_card(self.slot(page))
+        self.settings_card(page)
+        self.results_card(self.slot(page))
+        self.advanced_card(page)
+        self.institution_card(page)
+        self.run_buttons("Professors", (("Save settings", self.save_prof), ("Quick run", lambda: self.start_run("quick")),
+                                        ("Find professors", lambda: self.start_run("professors"))))
+        self.refresh_topics()
+        self.refresh_translations()
+        return page
+
+    def field_card(self, page):
+        box = card(page)
+        box.pack(fill="x", pady=(0, 10))
+        label(box, "1  Describe your field", 13, TEXT, True).pack(anchor="w")
+        label(box, "Type a few keywords, separated by commas. Phrases of two or three words work best, for example: "
+                   "family business, innovation management, medieval history.", size=10, color=MUTED,
+              wraplength=WRAP).pack(anchor="w", pady=(2, 6))
+        row = tk.Frame(box, bg=WHITE)
+        row.pack(fill="x")
+        words = entry(row, self.field_keywords)
+        words.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        words.bind("<Return>", lambda _: self.build_field())
+        self.action(row, "Build my field", self.build_field, True).pack(side="right")
+        label(box, "", size=10, color=MUTED, textvariable=self.field_status, wraplength=WRAP).pack(anchor="w", pady=(6, 6))
+        frame, self.topic_tree = table(box, [("weight", "Weight", 64), ("why", "Why it is in your field", 380)], 12,
+                                       show="tree headings")
+        self.topic_tree.heading("#0", text="Topic (click to use it or leave it out)", anchor="w")
+        self.topic_tree.column("#0", width=340, minwidth=200, stretch=True)
+        self.topic_tree.column("weight", anchor="center", stretch=False)
+        self.topic_tree.tag_configure("section", font=(FONT, 10, "bold"))
+        self.topic_tree.tag_configure("off", foreground=OFF)
+        self.topic_tree.bind("<Button-1>", self.topic_click)
+        self.topic_tree.bind("<space>", self.topic_key)
+        frame.pack(fill="x")
+        label(box, "☑ = used in the search. Click a group to switch all its topics. Weights run from 1 (the centre of your "
+                   "field) to 0.5: every topic finds people, but topics with low weights count less in the Supervisor score.",
+              size=9, color=MUTED, wraplength=WRAP).pack(anchor="w", pady=(4, 0))
+        label(box, "", size=10, textvariable=self.journal_note, wraplength=WRAP).pack(anchor="w", pady=(2, 0))
+        row = tk.Frame(box, bg=WHITE)
+        row.pack(fill="x", pady=(8, 0))
+        self.action(row, "Save my field", self.save_field).pack(side="left")
+        self.details_button = button(row, "Open field details (Excel)", self.open_field_details)
+        self.details_button.pack(side="left", padx=8)
+
+    def translation_card(self, slot):
+        self.trans_box = box = card(slot)
+        label(box, "", 13, TEXT, True, textvariable=self.trans_title).pack(anchor="w")
+        label(box, "Wikidata suggests these translations of your keywords. Each one is marked \"check\" until you look at "
+                   "it: edit or remove the wrong ones, or select rows and choose Looks right. They are used for the "
+                   "institution search and the PhD position search.", size=10, color=MUTED,
+              wraplength=WRAP).pack(anchor="w", pady=(2, 6))
+        frame, self.trans_tree = table(box, [("keyword", "Keyword", 160), ("language", "Language", 110),
+                                             ("translation", "Translation (comma-separated)", 330),
+                                             ("status", "Status", 90)], 8, selectmode="extended")
+        frame.pack(fill="x")
+        self.trans_tree.bind("<<TreeviewSelect>>", self.translation_selected)
+        row = tk.Frame(box, bg=WHITE)
+        row.pack(fill="x", pady=(6, 0))
+        edit = entry(row, self.trans_edit)
+        edit.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        edit.bind("<Return>", lambda _: self.edit_translation())
+        button(row, "Save change", self.edit_translation).pack(side="left")
+        button(row, "Looks right", self.approve_translations).pack(side="left", padx=(6, 0))
+        button(row, "Remove", self.remove_translations).pack(side="left", padx=(6, 0))
+
+    def settings_card(self, page):
         prefs = card(page)
         prefs.pack(fill="x", pady=(0, 10))
-        label(prefs, "2  Set your search preferences", 13, TEXT, True).pack(anchor="w")
+        label(prefs, "2  Countries and settings", 13, TEXT, True).pack(anchor="w")
         country_row = tk.Frame(prefs, bg=WHITE)
         country_row.pack(fill="x", pady=(5, 0))
-        self.country_summary = label(country_row, "", color=MUTED, size=10, wraplength=450)
+        self.country_summary = label(country_row, "", color=MUTED, size=10, wraplength=520)
         self.country_summary.pack(side="left", fill="x", expand=True, padx=(0, 8))
         button(country_row, "Choose countries", self.choose_countries).pack(side="right")
         self.refresh_countries()
-        field(prefs, "Fit keywords (optional)", "Add comma-separated terms to score how closely each researcher's papers match your interests.")
-        entry(prefs, self.fit).pack(fill="x")
-        advanced = ttk.Checkbutton(prefs, text="Limit to OpenAlex core journals", variable=self.core)
-        advanced.pack(anchor="w", pady=(7, 0))
-        field(prefs, "OpenAlex key (optional)", "Add a key for larger searches.")
+        field_title(prefs, "People per country on the main list",
+                    "The best-scored people in each country go on the sheet \"Professors\"; the next ones go on the "
+                    "sheet \"More candidates\". 0 = no limit.")
+        row = tk.Frame(prefs, bg=WHITE)
+        row.pack(fill="x")
+        ttk.Spinbox(row, from_=0, to=5000, increment=50, textvariable=self.people, width=8,
+                    font=(FONT, 11)).pack(side="left")
+        label(row, "", size=10, color=MUTED, textvariable=self.people_note, wraplength=560).pack(side="left", padx=(10, 0))
+        field_title(prefs, "Journals", "Automatic decides per country: core journals where most of the field's papers "
+                                       "are in them, all journals where they are not (history and similar fields).")
+        ttk.Combobox(prefs, textvariable=self.journals, values=list(JOURNAL_LABELS.values()), state="readonly",
+                     width=26).pack(anchor="w")
+        if self.allowance_supported:
+            field_title(prefs, "Search length",
+                        "Finish in one day leaves out what matters least (people with a single paper in the field, topics "
+                        "at the edge of it, and the papers of people beyond the main list), so a search of all of Europe "
+                        "fits one day's free allowance. A full search reads everything; when the allowance runs out it "
+                        "stops, and it continues when you start it again the next day.")
+            for value, text in ALLOWANCE_LABELS.items():
+                ttk.Radiobutton(prefs, text=text, value=value, variable=self.allowance,
+                                style="White.TRadiobutton").pack(anchor="w")
+        # HOOK: without allowance_mode in the professor finder (Chat 05) the "Search length" choice is not shown.
+        field_title(prefs, "OpenAlex key (free)", KEY_HELP)
         key_row = tk.Frame(prefs, bg=WHITE)
         key_row.pack(fill="x")
         entry(key_row, self.key, show="•").pack(side="left", fill="x", expand=True, padx=(0, 8))
-        button(key_row, "Get a key", lambda: webbrowser.open("https://openalex.org/settings/api")).pack(side="right")
+        button(key_row, "Get a free key", lambda: webbrowser.open(KEY_URL)).pack(side="right")
+        label(prefs, "", size=10, color=MUTED, textvariable=self.usage_var, wraplength=WRAP).pack(anchor="w", pady=(6, 0))
+
+    def results_card(self, slot):
+        self.results_box = box = card(slot)
+        label(box, "Results", 13, TEXT, True).pack(anchor="w")
+        label(box, "", size=10, color=MUTED, textvariable=self.results_var, wraplength=WRAP).pack(anchor="w", pady=(2, 6))
+        frame, self.results_tree = table(box, [("country", "Country", 240), ("main", "Main list", 110),
+                                               ("more", "More candidates", 130)], 7)
+        for name in ("main", "more"):
+            self.results_tree.column(name, anchor="e")
+        frame.pack(fill="x")
+        button(box, "Open workbook", self.open_results).pack(anchor="w", pady=(8, 0))
+
+    def advanced_card(self, page):
+        section = Collapsible(page, "Advanced: choose topics by hand")
+        section.frame.pack(fill="x", pady=(0, 10))
+        body = section.body
+        label(body, "Search OpenAlex topics by name and add them to your field. Topics added by hand count fully.",
+              size=10, color=MUTED, wraplength=WRAP).pack(anchor="w")
+        row = tk.Frame(body, bg=WHITE)
+        row.pack(fill="x", pady=(6, 0))
+        query = entry(row, self.query)
+        query.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        query.bind("<Return>", lambda _: self.search_topics())
+        self.action(row, "Find topics", self.search_topics).pack(side="right")
+        label(body, "", size=10, color=MUTED, textvariable=self.topic_status, wraplength=WRAP).pack(anchor="w", pady=5)
+        self.found_list = listbox(body, 6)
+        self.found_list.bind("<Double-Button-1>", lambda _: self.add_topics())
+        button(body, "Add selected topics", self.add_topics).pack(anchor="w", pady=(6, 0))
+        field_title(body, "Fit keywords (optional)", "Comma-separated terms that score how closely each researcher's "
+                                                     "papers match your interests. Building a field fills them in.")
+        entry(body, self.fit).pack(fill="x")
+
+    def institution_card(self, page):
         discovery = card(page)
         discovery.pack(fill="x", pady=(0, 10))
         label(discovery, "Search through universities and research institutions", 13, TEXT, True).pack(anchor="w")
-        field(discovery, "Research terms", "Include local translations, separated by commas. Uses the countries chosen above.")
-        self.discovery_terms = tk.StringVar()
-        entry(discovery, self.discovery_terms).pack(fill="x")
-        field(discovery, "Institution name (optional)", "Leave blank to search across the selected countries.")
+        field_title(discovery, "Research terms", "Your field keywords and their translations into the languages of the "
+                                                 "chosen countries, separated by commas. Edit them freely.")
+        row = tk.Frame(discovery, bg=WHITE)
+        row.pack(fill="x")
+        entry(row, self.discovery_terms).pack(side="left", fill="x", expand=True, padx=(0, 8))
+        button(row, "Fill from my field", lambda: self.refresh_institution_terms(force=True)).pack(side="right")
+        field_title(discovery, "Institution name (optional)", "Leave blank to search across the selected countries.")
         self.institution_name = tk.StringVar()
         entry(discovery, self.institution_name).pack(fill="x")
-        field(discovery, "Registry pages per country", "Each page contains up to 20 institutions.")
-        self.registry_pages = tk.StringVar(value=str((self.workspace.load_professors().get("institution_search") or {}).get("pages_per_country", 1)))
+        field_title(discovery, "Registry pages per country", "Each page contains up to 20 institutions.")
+        self.registry_pages = tk.StringVar(value=str((self.workspace.load_professors().get("institution_search") or {})
+                                                     .get("pages_per_country", 1)))
         entry(discovery, self.registry_pages).pack(fill="x")
-        field(discovery, "Serper API key (optional)", "Leave blank for clickable Google searches. A key runs up to 12 searches by default.")
+        field_title(discovery, "Serper API key (optional)", "Leave blank for clickable Google searches. A key runs up "
+                                                            "to 12 searches by default.")
         self.serper = tk.StringVar()
         entry(discovery, self.serper, show="•").pack(fill="x")
         self.action(discovery, "Search institutions", self.search_institutions).pack(anchor="w", pady=8)
-        self.run_buttons("Professors", (("Save settings", self.save_prof), ("Quick run", lambda: self.start_run("quick")),
-                                        ("Find professors", lambda: self.start_run("professors"))))
-        return page
 
-    def search_institutions(self):
-        from professor_finder.institutions import build
-        words = terms(self.discovery_terms.get())
-        picked = list(self.picked_countries)
-        if not words or not picked:
-            messagebox.showinfo("Choose your search", "Choose countries and enter research terms in the institution search.", parent=self.root)
+    # ------------------------------------------------------------------ topics
+    def section_text(self, section):
+        title = field.SECTIONS[section][0]
+        used, total = field.counts(self.topics).get(section, (0, 0))
+        return f"{title} ({used} of {total} used)"
+
+    def topic_values(self, t):
+        return (f"{t.weight:.2f}" if t.weight is not None else "", t.why)
+
+    def refresh_topics(self):
+        tree = self.topic_tree
+        opened = {item: tree.item(item, "open") for item in tree.get_children("")}
+        top = tree.yview()[0]
+        tree.delete(*tree.get_children(""))
+        for section in field.SECTION_ORDER:
+            members = [t for t in self.topics if t.section == section]
+            if not members:
+                continue
+            sid = "section:" + section
+            tree.insert("", "end", iid=sid, text=self.section_text(section), values=("", field.SECTIONS[section][1]),
+                        open=opened.get(sid, True), tags=("section",))
+            for t in members:
+                tree.insert(sid, "end", iid="topic:" + t.id, text=f"{'☑' if t.use else '☐'}  {t.name or t.id}",
+                            values=self.topic_values(t), tags=() if t.use else ("off",))
+        if not self.topics:
+            tree.insert("", "end", iid="empty", text="No topics yet: build your field above.", tags=("off",))
+        rows = len(tree.get_children("")) + sum(len(tree.get_children(item)) for item in tree.get_children(""))
+        tree.configure(height=max(4, min(14, rows)))
+        tree.yview_moveto(top)
+        self.details_button.config(state="normal" if self.field_details else "disabled")
+
+    def update_topic(self, t):
+        item = "topic:" + t.id
+        if self.topic_tree.exists(item):
+            self.topic_tree.item(item, text=f"{'☑' if t.use else '☐'}  {t.name or t.id}", tags=() if t.use else ("off",))
+        sid = "section:" + t.section
+        if self.topic_tree.exists(sid):
+            self.topic_tree.item(sid, text=self.section_text(t.section))
+
+    def toggle_item(self, item):
+        if item.startswith("section:"):
+            section = item.split(":", 1)[1]
+            field.toggle_section(self.topics, section)
+            for t in self.topics:
+                if t.section == section:
+                    self.update_topic(t)
+        elif item.startswith("topic:"):
+            tid = item.split(":", 1)[1]
+            field.toggle(self.topics, tid)
+            for t in self.topics:
+                if t.id == tid:
+                    self.update_topic(t)
+        else:
             return
-        cfg = config.load(self.workspace.prof_file)
-        try:
-            pages = int(self.registry_pages.get())
-            if pages < 1:
-                raise ValueError
-        except ValueError:
-            messagebox.showinfo("Registry pages", "Enter a whole number of at least one.", parent=self.root)
+        self.topics_dirty = True
+
+    def topic_click(self, event):
+        if self.busy:
+            return "break"
+        if "indicator" in str(self.topic_tree.identify_element(event.x, event.y)):
+            return None                      # the arrow opens or closes the group
+        item = self.topic_tree.identify_row(event.y)
+        if item:
+            self.toggle_item(item)
+        return None
+
+    def topic_key(self, _event):
+        if not self.busy:
+            for item in self.topic_tree.selection():
+                self.toggle_item(item)
+        return "break"
+
+    # ------------------------------------------------------------------ field
+    def masked_log(self, key):
+        return (lambda line: self.log(str(line).replace(key, "[key hidden]"))) if key else self.log
+
+    def build_field(self):
+        if self.busy:
             return
-        cfg.setdefault("institution_search", {})["pages_per_country"] = pages
-        name, key = self.institution_name.get().strip(), self.serper.get().strip()
+        words = terms(self.field_keywords.get())
+        if not words:
+            self.field_status.set("Type at least one keyword, then choose Build my field.")
+            return
+        key = self.key.get().strip()
+        self.field_status.set("Building your field from OpenAlex and Wikidata. This takes about a minute…")
+        self.start("Building your field…", lambda: self.workspace.build_field(words, key, self.masked_log(key)),
+                   self.field_built,
+                   lambda: self.field_status.set("Could not build the field. See the activity log, then try again."))
 
-        def complete(path):
-            self.workbooks["Professors"] = path
-            self.update_open()
-            self.status.set("Institution workbook ready")
+    def field_built(self, res):
+        if res.get("workbook_path"):
+            self.field_details = Path(res["workbook_path"])
+        cost = res.get("cost") or {}
+        spent = max(float(cost.get("openalex_usd") or 0), float(cost.get("openalex_usd_estimated") or 0))
+        used = f" It used {percent(spent / daily_allowance(res.get('had_key')))} of a day's free allowance."
+        summary = field.build_summary(res)
+        if res.get("stopped") or not res.get("core"):
+            self.field_status.set(summary + used)
+            self.status.set("The field was not built")
+            self.refresh_topics()
+            return
+        self.pending = res
+        self.field_keywords.set(", ".join(res.get("keywords") or []))
+        self.topics = field.topics_from_result(res, self.topics)
+        self.translations = field.translations_from_result(res)
+        self.topics_dirty, self.translations_dirty = True, False
+        choice, advice = field.journals_advice(res)
+        if choice and self.journal_value() not in ("auto", choice):
+            self.journals.set(JOURNAL_LABELS[choice])
+            advice += f" The Journals setting below is now {JOURNAL_LABELS[choice]}."
+        self.journal_note.set(advice)
+        self.field_status.set(summary + used + " Not saved yet.")
+        self.refresh_topics()
+        self.refresh_translations()
+        self.status.set("Your field is ready: check the topics, then choose Save my field")
 
-        self.start("Searching institutions…", lambda: build(cfg, picked, words, name, key, self.log), complete)
+    def save_field(self):
+        if self.busy:
+            return False
+        if self.pending is None and not self.topics_dirty and not self.translations_dirty:
+            self.field_status.set("Nothing new to save. Build a field from keywords, or change topics or translations first.")
+            return True
+        return self.save_prof()
 
+    def open_field_details(self):
+        if self.field_details:
+            self.open_path(self.field_details)
+
+    # ------------------------------------------------------------------ translations
+    def refresh_translations(self):
+        tree = self.trans_tree
+        tree.delete(*tree.get_children(""))
+        for i, row in enumerate(self.translations):
+            tree.insert("", "end", iid=f"tr:{i}", values=(row.keyword, field.language_name(row.lang),
+                                                          ", ".join(row.terms), field.STATUS_TEXT.get(row.status, row.status)))
+        check = field.to_check(self.translations)
+        self.trans_title.set(f"Translations of your keywords ({len(self.translations)} rows, {check} to check)")
+        if self.translations:
+            self.trans_box.pack(fill="x", pady=(0, 10))
+        else:
+            self.trans_box.pack_forget()
+        self.refresh_position_translations()
+        self.refresh_institution_terms()
+
+    def selected_translations(self):
+        return [int(item.split(":", 1)[1]) for item in self.trans_tree.selection() if item.startswith("tr:")]
+
+    def translation_selected(self, _event=None):
+        rows = self.selected_translations()
+        if rows:
+            self.trans_edit.set(", ".join(self.translations[rows[0]].terms))
+
+    def edit_translation(self):
+        rows = self.selected_translations()
+        if not rows:
+            return
+        index = rows[0]
+        names = field.parse_terms(self.trans_edit.get())
+        if not names:
+            del self.translations[index]
+        elif names != self.translations[index].terms:
+            self.translations[index].terms = names
+            self.translations[index].status = "edited"
+        else:
+            self.translations[index].status = "checked" if self.translations[index].status == "check" else \
+                self.translations[index].status
+        self.translations_dirty = True
+        self.refresh_translations()
+        if index < len(self.translations):
+            self.trans_tree.selection_set(f"tr:{index}")
+
+    def approve_translations(self):
+        for index in self.selected_translations():
+            if self.translations[index].status == "check":
+                self.translations[index].status = "checked"
+        self.translations_dirty = True
+        chosen = self.trans_tree.selection()
+        self.refresh_translations()
+        self.trans_tree.selection_set([item for item in chosen if self.trans_tree.exists(item)])
+
+    def remove_translations(self):
+        for index in sorted(self.selected_translations(), reverse=True):
+            del self.translations[index]
+        self.translations_dirty = True
+        self.trans_edit.set("")
+        self.refresh_translations()
+
+    def refresh_position_translations(self):
+        count = sum(len(r.terms) for r in self.translations)
+        languages = len({r.lang for r in self.translations})
+        if count:
+            self.position_translations.set(f"Your field has {count} translated terms in {languages} languages "
+                                           "(reviewed on the Professors page).")
+        else:
+            self.position_translations.set("Build your field on the Professors page to add translations of your keywords.")
+
+    def refresh_institution_terms(self, force=False):
+        current = self.discovery_terms.get().strip()
+        if not force and current and current != self.auto_terms:
+            return
+        keywords = list(self.pending.get("keywords") or []) if self.pending else None
+        words = self.workspace.institution_terms(self.picked_countries, self.translations, keywords)
+        self.auto_terms = ", ".join(words)
+        self.discovery_terms.set(self.auto_terms)
+
+    # ------------------------------------------------------------------ results
+    def load_results(self):
+        path = self.workbooks.get("Professors")
+        if not path or not str(path).endswith(".xlsx") or not Path(path).name.startswith("Professors_"):
+            return
+
+        def work():
+            self.messages.put(("summary", results_summary(path)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_results(self, summary):
+        self.results = summary
+        tree = self.results_tree
+        tree.delete(*tree.get_children(""))
+        if not summary:
+            self.results_box.pack_forget()
+            return
+        self.results_var.set(results_text(summary))
+        for name, main, more in summary["countries"]:
+            tree.insert("", "end", values=(name, f"{main:,}", f"{more:,}"))
+        tree.configure(height=max(3, min(12, len(summary["countries"]))))
+        self.results_box.pack(fill="x", pady=(0, 10))
+
+    def open_results(self):
+        if self.results:
+            self.open_path(Path(self.results["path"]))
+
+    def professors_done(self, result):
+        path = result["path"]
+        self.workbooks["Professors"] = path
+        self.update_open()
+        self.show_results(result.get("summary"))
+        self.usage = result.get("usage")
+        self.usage_var.set(usage_text(self.usage))
+        summary = results_text(result.get("summary"))
+        self.status.set("Workbook ready" + (f": {summary}" if summary else ""))
+        self.open_path(path)
+
+    # ------------------------------------------------------------------ navigation and pages
     def position_page(self, parent):
         page = self.page(parent, "Find PhD positions", "Enter keywords for your field to find relevant doctoral openings and application deadlines.")
         prefs = card(page)
         prefs.pack(fill="x", pady=(0, 10))
         label(prefs, "Your search profile", 13, TEXT, True).pack(anchor="w")
-        field(prefs, "Field name", "Example: Medieval history")
+        field_title(prefs, "Field name", "Example: Medieval history")
         entry(prefs, self.field_name).pack(fill="x")
-        field(prefs, "Research keywords", "Separate terms with commas. Include local-language terms where useful.")
+        field_title(prefs, "Research keywords", "Separate terms with commas. Include local-language terms where useful.")
         entry(prefs, self.position_terms).pack(fill="x")
-        field(prefs, "Location")
+        label(prefs, "", size=10, color=MUTED, textvariable=self.position_translations,
+              wraplength=WRAP).pack(anchor="w", pady=(6, 0))
+        ttk.Checkbutton(prefs, text="Also match the translations of my field keywords", variable=self.use_translations,
+                        style="White.TCheckbutton").pack(anchor="w", pady=(2, 0))
+        field_title(prefs, "Location")
         ttk.Combobox(prefs, textvariable=self.scope, values=("Europe", "Worldwide"),
                      state="readonly", width=23).pack(anchor="w")
         self.run_buttons("PhD positions", (("Save settings", self.save_positions),
@@ -291,23 +748,7 @@ class App:
         self.canvas.yview_moveto(0)
         self.update_open()
 
-    def refresh_topics(self):
-        self.selected_list.delete(0, tk.END)
-        for tid, name in self.selected.items():
-            self.selected_list.insert(tk.END, f"{name}  ·  {tid}" if name else tid)
-
-    def add_topics(self):
-        for index in self.found_list.curselection():
-            tid = list(self.results)[index]
-            self.selected[tid] = self.results[tid]
-        self.refresh_topics()
-
-    def remove_topics(self):
-        ids = list(self.selected)
-        for index in self.selected_list.curselection():
-            self.selected.pop(ids[index])
-        self.refresh_topics()
-
+    # ------------------------------------------------------------------ manual topics
     def search_topics(self):
         if self.busy:
             return
@@ -321,7 +762,7 @@ class App:
                    lambda: self.topic_status.set("Topic search failed. Check the activity log and try again."))
 
     def show_topics(self, result):
-        self.results = result
+        self.found = result
         self.found_list.delete(0, tk.END)
         for tid, name in result.items():
             self.found_list.insert(tk.END, f"{name}  ·  {tid}")
@@ -331,6 +772,18 @@ class App:
             self.topic_status.set("No topics found. Try a shorter or broader subject.")
         self.status.set("Ready")
 
+    def add_topics(self):
+        ids = list(self.found)
+        chosen = {ids[index]: self.found[ids[index]] for index in self.found_list.curselection()}
+        if not chosen:
+            return
+        tiered = self.pending is not None or any(t.tier for t in self.topics)
+        added = field.add_manual(self.topics, chosen, tiered)
+        self.topics_dirty = self.topics_dirty or bool(added)
+        self.refresh_topics()
+        self.topic_status.set(f"{added} topic(s) added under Your topics." if added else "Those topics are already used.")
+
+    # ------------------------------------------------------------------ countries
     def refresh_countries(self):
         names = ", ".join(countries.name(code) for code in self.picked_countries[:4])
         extra = len(self.picked_countries) - 4
@@ -374,6 +827,7 @@ class App:
                 self.picked_countries.extend(c for c in chosen if c not in self.picked_countries)
                 self.countries_changed, self.auto_countries = True, False
                 self.refresh_countries()
+                self.refresh_institution_terms()
             dialog.destroy()
 
         button(row, "Select Europe", use_europe).pack(side="left")
@@ -383,16 +837,75 @@ class App:
             label(dialog, "Changing the selection replaces worldwide discovery with your chosen countries.",
                   color=MUTED, size=10, wraplength=410).pack(side="bottom", anchor="w")
 
-    def save_prof(self):
+    # ------------------------------------------------------------------ saving
+    def people_value(self):
         try:
-            self.workspace.save_professors(self.selected, self.picked_countries, terms(self.fit.get()),
-                                           self.key.get().strip(), self.core.get(), change_countries=self.countries_changed)
-            self.countries_changed = False
-        except (OSError, ValueError) as exc:
+            value = int(str(self.people.get()).strip())
+            if value < 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showinfo("People per country", "Enter a whole number of 0 or more (0 = no limit).", parent=self.root)
+            return None
+        return value
+
+    def save_prof(self):
+        people = self.people_value()
+        if people is None:
+            return False
+        change_people = people if (people != self.loaded_people or self.countries_changed) else None
+        settings = dict(change_countries=self.countries_changed, people=change_people,
+                        allowance_mode=self.allowance.get() if self.allowance_supported else None)
+        key, journals, fit = self.key.get().strip(), self.journal_value(), terms(self.fit.get())
+        message = "Professor settings saved"
+        try:
+            if self.pending is not None:
+                self.workspace.save_professors(None, self.picked_countries, fit, key, journals, **settings)
+                info = self.workspace.save_field(self.pending, self.topics, self.translations, journals)
+                message = self.field_saved_text(info)
+            else:
+                self.workspace.save_professors(field.used_topics(self.topics), self.picked_countries, fit, key,
+                                               journals, **settings)
+                if self.translations_dirty:
+                    placed = self.workspace.save_translations(self.translations)
+                    message = "Settings and translations saved" + (
+                        f"; {placed} translated terms are in your PhD search profile" if placed else "")
+        except (OSError, ValueError, yaml.YAMLError) as exc:
             messagebox.showerror("Could not save settings", str(exc), parent=self.root)
             return False
-        self.status.set("Professor settings saved")
+        self.reload_professors()
+        self.status.set(message)
         return True
+
+    def field_saved_text(self, info):
+        tiers = info.get("tiers") or {}
+        text = (f"Field saved: {tiers.get('core', 0)} core, {tiers.get('adjacent', 0)} adjacent and "
+                f"{tiers.get('subfield', 0)} subfield topics")
+        if info.get("kept_from_before"):
+            text += f", plus {info['kept_from_before']} of your earlier topics"
+        text += ". A copy of your previous settings (keys left out) is in Professors\\output."
+        if info.get("positions"):
+            text += f" {info['positions']} translated terms were added to your PhD search profile."
+        return text
+
+    def reload_professors(self):
+        prof = self.workspace.load_professors()
+        view = self.workspace.professor_view(prof)
+        self.pending = None
+        self.topics = field.saved_topics(prof)
+        self.translations = field.translations_from_config(prof)
+        self.topics_dirty = self.translations_dirty = self.countries_changed = False
+        self.field_details = view["field_workbook"] or self.field_details
+        self.field_keywords.set(", ".join(view["field_keywords"]) or self.field_keywords.get())
+        self.field_status.set(self.saved_field_text(view))
+        self.prefill_positions(view["field_keywords"])
+        self.fit.set(", ".join(flattened_terms(prof.get("fit_terms"))))
+        self.journals.set(JOURNAL_LABELS[view["journals"]])
+        self.loaded_people = view["people"]
+        self.people.set(str(view["people"]))
+        self.people_note.set(self.people_text(view["varied"]))
+        self.allowance.set(view["allowance_mode"])
+        self.refresh_topics()
+        self.refresh_translations()
 
     def save_positions(self):
         keywords = terms(self.position_terms.get())
@@ -401,33 +914,35 @@ class App:
             return False
         try:
             self.workspace.save_positions(self.field_name.get().strip(), keywords,
-                                          "europe" if self.scope.get() == "Europe" else "all")
-        except (OSError, ValueError) as exc:
+                                          "europe" if self.scope.get() == "Europe" else "all",
+                                          use_translations=self.use_translations.get())
+        except (OSError, ValueError, yaml.YAMLError) as exc:
             messagebox.showerror("Could not save settings", str(exc), parent=self.root)
             return False
         self.status.set("Position profile saved")
         return True
 
+    # ------------------------------------------------------------------ runs
     def start_run(self, action):
         if action in ("quick", "professors"):
-            if not self.selected:
-                messagebox.showinfo("Choose topics", "Find and add at least one OpenAlex topic first.", parent=self.root)
+            if not any(t.use for t in self.topics):
+                messagebox.showinfo("Describe your field first", "Type your keywords under Describe your field and choose "
+                                    "Build my field, or add topics by hand under Advanced.", parent=self.root)
                 return
             if not self.picked_countries and (action == "quick" or not self.auto_countries):
                 messagebox.showinfo("Choose countries", "Select at least one country for this search.", parent=self.root)
                 return
             if not self.save_prof():
                 return
+            self.clear_log()
+            self.start("Running search…", lambda: self.workspace.run_professors(action, self.log), self.professors_done)
+            return
         if action == "positions" and not self.save_positions():
             return
         if action == "registry" and terms(self.position_terms.get()) and not self.save_positions():
             return
         page = self.current
-        self.logs.clear()
-        if self.activity_window is not None and self.activity_window.winfo_exists():
-            self.activity.config(state="normal")
-            self.activity.delete("1.0", tk.END)
-            self.activity.config(state="disabled")
+        self.clear_log()
 
         def complete(path):
             self.workbooks[page] = path
@@ -435,6 +950,40 @@ class App:
             self.status.set("Workbook ready" if self.current == page else f"{page} workbook ready")
 
         self.start("Running search…", lambda: self.workspace.run(action, self.log), complete)
+
+    def search_institutions(self):
+        from professor_finder.institutions import build
+        if not self.discovery_terms.get().strip():
+            self.refresh_institution_terms(force=True)
+        words = terms(self.discovery_terms.get())
+        picked = list(self.picked_countries)
+        if not words or not picked:
+            messagebox.showinfo("Choose your search", "Choose countries and enter research terms in the institution search.", parent=self.root)
+            return
+        cfg = config.load(self.workspace.prof_file)
+        try:
+            pages = int(self.registry_pages.get())
+            if pages < 1:
+                raise ValueError
+        except ValueError:
+            messagebox.showinfo("Registry pages", "Enter a whole number of at least one.", parent=self.root)
+            return
+        cfg.setdefault("institution_search", {})["pages_per_country"] = pages
+        name, key = self.institution_name.get().strip(), self.serper.get().strip()
+
+        def complete(path):
+            self.workbooks["Professors"] = path
+            self.update_open()
+            self.status.set("Institution workbook ready")
+
+        self.start("Searching institutions…", lambda: build(cfg, picked, words, name, key, self.masked_log(key)), complete)
+
+    def clear_log(self):
+        self.logs.clear()
+        if self.activity_window is not None and self.activity_window.winfo_exists():
+            self.activity.config(state="normal")
+            self.activity.delete("1.0", tk.END)
+            self.activity.config(state="disabled")
 
     def start(self, message, work, finished, failed=None):
         self.busy = True
@@ -464,8 +1013,14 @@ class App:
                 break
             if kind == "log":
                 self.append_log(value)
-                if "Reading " in value:
-                    self.status.set(value.split(" ", 1)[-1])
+                text = progress_text(value, self.has_key())
+                if text and self.busy:
+                    self.status.set(text)
+                    if text.startswith("Estimated use"):
+                        self.usage_var.set("This search: " + text[0].lower() + text[1:])
+                continue
+            if kind == "summary":
+                self.show_results(value)
                 continue
             self.busy = False
             self.progress.stop()
@@ -508,17 +1063,26 @@ class App:
     def update_open(self):
         self.open_button.config(state="normal" if self.current in self.workbooks else "disabled")
 
-    def open_workbook(self):
+    def open_path(self, path):
         try:
-            os.startfile(self.workbooks[self.current])
-        except OSError:
-            messagebox.showerror("Could not open workbook", str(self.workbooks[self.current]), parent=self.root)
+            os.startfile(str(path))
+        except (OSError, AttributeError):
+            messagebox.showerror("Could not open the file", str(path), parent=self.root)
+
+    def open_workbook(self):
+        if self.current in self.workbooks:
+            self.open_path(self.workbooks[self.current])
 
     def close(self):
         if self.busy:
             messagebox.showinfo("Search in progress", "Wait for the search to finish before closing the app.", parent=self.root)
-        else:
-            self.root.destroy()
+            return
+        if self.pending is not None or self.topics_dirty or self.translations_dirty:
+            answer = messagebox.askyesnocancel("Save your field?", "Your field has changes that are not saved. "
+                                               "Save them before closing?", parent=self.root)
+            if answer is None or (answer and not self.save_prof()):
+                return
+        self.root.destroy()
 
 
 def main():

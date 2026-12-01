@@ -1,11 +1,13 @@
 @echo off
 setlocal
+set "PATH=%SystemRoot%\System32;%SystemRoot%;%PATH%"
 cd /d "%~dp0"
+set "ROOT=%CD%"
 set "PYTHONUTF8=1"
-call "%~dp0_tools\ensure_env.bat"
+call "%ROOT%\_tools\ensure_env.bat"
 if errorlevel 1 goto failed
 if "%~1"=="" goto open_app
-"%VENV_PY%" "%~dp0_tools\setup_project.py" %*
+"%VENV_PY%" "%ROOT%\_tools\setup_project.py" %*
 if errorlevel 1 goto failed
 if /i not "%~1"=="--non-interactive" pause
 exit /b 0

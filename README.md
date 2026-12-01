@@ -7,14 +7,30 @@ Two Windows tools for finding researchers and PhD positions in the field you cho
 1. Download and extract the ZIP. Install [Python for Windows](https://www.python.org/downloads/windows/)
    if needed (3.10 or newer). Microsoft Store Python also works.
 2. Double-click `Setup.bat`. It installs the packages when needed and opens the Windows app.
-3. In **Professors**, search for your field, select topics from the results, and choose **Add selected topics**.
-   Choose countries and try **Quick run**. You can add an OpenAlex key in the app for a larger search.
-4. In **PhD positions**, enter your field name and keywords, then choose **Find PhD positions**.
-   Include translations where useful, such as “medieval history, Mittelalter, Medieval Studies.”
-5. Choose **Open workbook** when the run finishes. Use **Activity log** to see its progress.
+3. In **Professors**, under **Describe your field**, type a few keywords separated by commas (phrases of two
+   or three words work best, for example `family business, innovation management`) and choose **Build my
+   field**. In about a minute the app shows the OpenAlex topics of your field in three groups (core,
+   adjacent and subfield) with their weights. Click a topic that does not fit to leave it out. Check the
+   translations of your keywords: each one is marked "check" until you edit it, remove it or choose **Looks
+   right**. Then choose **Save my field**. A copy of your previous settings goes to `Professors\output`
+   first (keys left out).
+4. Under **Countries and settings**, choose the countries, the people per country on the main list (default
+   300), the journals (**Automatic** decides per country) and the search length: **Finish in one day** fits
+   a search of all of Europe into one day's free allowance; **Full search** may continue the next day.
+5. Add an OpenAlex key with **Get a free key**. The key is free and needs no payment card. The dollar figures
+   in the activity log count a free daily allowance ($1 a day with the key), not a charge; the app shows how
+   much of it the last search used.
+6. Choose **Quick run** to test the first three countries, or **Find professors**. When the run finishes,
+   the app shows how many people each country has on the main list and on "More candidates", and opens
+   the workbook.
+7. In **PhD positions**, enter your field name and keywords (the app fills them from your field when they
+   are empty), then choose **Find PhD positions**. The reviewed translations of your field keywords are
+   matched too, unless you untick that box.
+8. Use **Activity log** to follow a run and **Open workbook** to open the latest result.
 
-The app loads previous settings and saves your choices locally. The example YAML files document
-advanced settings. New installs keep European vacancies by default.
+**Advanced: choose topics by hand** still searches OpenAlex topics by name; topics added there count fully.
+The app saves only the settings you change, so the comments in the YAML files stay. The example YAML files
+document advanced settings. New installs keep European vacancies by default.
 
 ## 1. Professors
 
@@ -128,7 +144,7 @@ verified, and `ROOMS_FOR_IMPROVEMENT.md` the backlog in order of value.
 
 ## Search through institutions
 
-Open Setup.bat, choose Professors and pick countries. Under **Search through universities and research institutions**, enter one or more subject phrases separated by commas. Include translations you use in your field. You can enter an institution name to narrow the registry search. Click **Search institutions**, then **Open workbook**. Once the institution database below exists, this search uses your OpenAlex topics to pick each country's most active institutions; without it, it reads the registry pages.
+On the Professors page, under **Search through universities and research institutions**, the research terms come from your field: your keywords, then their first translation into the languages of the chosen countries (German for Germany; German, French and Italian for Switzerland). Edit them freely; **Fill from my field** fills them in again. You can enter an institution name to narrow the registry search. Click **Search institutions**, then **Open workbook**. Once the institution database below exists, this search uses your OpenAlex topics to pick each country's most active institutions; without it, it reads the registry pages.
 
 The Coverage sheet shows how much of the active ROR registry matched and how much the app read. ROR covers many types of research organizations. Its name search ranks matches and can also return related organizations. Each institution with a listed website gets clickable Google searches with and without a professor title. The optional Serper key is used for this run only. With a key the app collects up to five on-domain result pages per query for human review. Check the person's current role and subject before counting them. The app does not open staff pages. The default pilot reads one registry page per country and allows 12 automatic queries per run.
 
