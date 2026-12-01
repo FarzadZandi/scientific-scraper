@@ -183,12 +183,16 @@ web_complement:
   count_estimated_ranks: false
   # Web people at this confidence or higher count toward a target: high, medium or low.
   count_confidence: medium
-  # Most field-active institutions read per country (0 = all) and in the whole run (0 = no limit).
+  # Two searches: universities, then research institutes and hospitals (the institution database's category).
+  # Most field-active ones read per country in each (0 = all), and in the whole run (0 = no limit).
   institutions_per_country: 40
+  institutes_per_country: 40
   max_institutions: 0
   # Pages read per institution (robots.txt and sitemaps not counted) and sitemap files read.
   pages_per_institution: 15
   sitemaps_per_institution: 3
+  # Pages per site branch (host + first folder) until that branch shows your field.
+  branch_pages: 5
   # Above 0: read this many pages of institutions without field works, to find field terms on their site.
   inactive_pages: 0
   inactive_per_country: 20

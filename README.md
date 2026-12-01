@@ -217,6 +217,14 @@ search engine, waits 2 seconds between requests to the same site (or the site's 
 with bot protection alone, and keeps only name, title, unit, institution and page link: e-mail addresses and
 phone numbers are removed from every page before it is read or saved.
 
+A person counts as in your field when your field's terms stand in their own line or block (chair, group,
+the text next to the name) or, when that line names no topic, in their unit's heading; people the finder lists
+are kept anyway. Chair names such as "Entrepreneurship (Prof. Patzelt)" give the person in the brackets, with
+the full name taken from the finder's list. Universities and research institutes or hospitals are searched
+separately (`institutions_per_country`, `institutes_per_country`), using the institution database's category.
+Sites that show a bot challenge, staff lists built by JavaScript, or pages robots.txt closes are not read; those
+institutions go to the worklist with the reason.
+
 Each person is matched to the finder's lists, then to its below-the-line list, then (only when still unknown)
 to OpenAlex with an author search, within 20% of the free daily allowance. The result is
 `Professors\output\Web_complement_<date>.xlsx` (and a `.json` the finder's workbook can merge later):

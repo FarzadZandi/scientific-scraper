@@ -299,7 +299,7 @@ def test_full_run_and_worklist():
         assert min(sleeps) >= 1.9                                  # never faster than 2 s per site
         unis = [[c.value for c in r] for r in book["Universities below target"].iter_rows(min_row=2)]
         beispiel = next(r for r in unis if r[1] == "Universität Beispiel")
-        assert beispiel[5] == 1 and beispiel[6] >= 2 and beispiel[8] == "reached after the web step", beispiel
+        assert beispiel[6] == 1 and beispiel[7] >= 2 and beispiel[9] == "reached after the web step", beispiel
         inst_rows = [[c.value for c in r] for r in book["Institutes below target"].iter_rows(min_row=2)]
         assert {r[1] for r in inst_rows} == {"Institut Beispiel", "Blocked Institute"}, inst_rows
         wl = book["Worklist (your turn)"]
@@ -310,7 +310,7 @@ def test_full_run_and_worklist():
         k = names.index("Institut Beispiel")
         assert "site:institute-example.org" in rows[k][head.index("Search used")].value
         assert rows[k][head.index("Search on Google")].hyperlink.target.startswith("https://www.google.com/search?q=site%3A")
-        assert wl.column_dimensions["K"].hidden
+        assert wl.column_dimensions["L"].hidden
         for f in list(out.rglob("*")) + list((tmp / "cache").rglob("*.json")):
             if f.suffix in (".json", ".txt", ".csv"):
                 assert not EMAIL.search(f.read_text(encoding="utf-8")), f
@@ -364,6 +364,69 @@ def test_bat_file():
     print("6 OK: find_on_websites.bat")
 
 
+# ----------------------------------------------------------------------------------------- 7
+def test_precision_rules():
+    """HQ's live check (1 Dec): chair or course names taken for people, off-field people on a department page,
+    a challenge page answered with HTTP 200, script-built staff lists."""
+    tum = inst("Technical University of Munich", "DE", "tum.de")
+    mgmt = wf.FieldTerms.build(["entrepreneurship", "family business", "innovation management"], ["strategy", "innovation"])
+    tum.known = ["Holger Patzelt", "Nicola Breugst", "Melanie Richards", "Joachim Henkel", "Christoph Ann",
+                 "Hanna Hottenrott", "Andreas Pondorfer", "Klaus Menrad"]
+    page = wf.parse_page(fixture("web_thesis_tum_de.html"), "https://www.mgt.tum.de/campuses/munich/student-thesis")
+    hits, _ = wf.extract_people(page, tum, mgmt, wf.people_regex("DE"))
+    got = {h.name: h for h in hits}
+    assert not ({"Big Data", "Decision Making", "Value Chain", "Value Chain Analytics", "Sustainable Economic Policy",
+                 "Intellectual Property Law", "Biogenic Resources"} & set(got)), sorted(got)
+    assert {"Holger Patzelt", "Nicola Breugst", "Melanie Richards", "Joachim Henkel"} <= set(got), sorted(got)
+    assert got["Holger Patzelt"].field_ok and got["Holger Patzelt"].note.startswith("family name completed")
+    assert not got["Christoph Ann"].field_ok and not got["Andreas Pondorfer"].field_ok      # their own chair is not the field
+    assert "Unknownname" not in " ".join(got)                       # not in the finder's lists: no full name, not kept
+    page = wf.parse_page(fixture("web_department_tum_de.html"),
+                         "https://www.mgt.tum.de/faculty-research/academic-departments/innovation-entrepreneurship")
+    hits, _ = wf.extract_people(page, tum, mgmt, wf.people_regex("DE"))
+    ok = {h.name for h in hits if h.field_ok}
+    off = {h.name for h in hits if not h.field_ok}
+    assert {"Oliver Alexy", "Miriam Bird", "Joachim Henkel", "Melanie Richards"} <= ok, (ok, off)
+    assert {"Christoph Ann", "Ali Sunyaev", "Chiara Manfletti", "Frank-Martin Belz"} <= off, (ok, off)
+    assert "Klaus Muster" not in ok | off and "Thomas F. Hofmann" not in ok | off      # honorary; a quotation
+    # people only the page names, outside the field, are left out; the finder's own people stay (OpenAlex papers)
+    runner = wf.Runner.__new__(wf.Runner)
+    runner.log = lambda m: None
+    persons = wf.merge_hits(hits, {tum.key: tum})
+    for p in persons:
+        if p.name == "Frank-Martin Belz":
+            p.finder_row = {"name": "Frank-Martin Belz", "list_band": "More candidates"}
+    kept = {p.name for p in runner._field_filter(persons)}
+    assert "Frank-Martin Belz" in kept and "Chiara Manfletti" not in kept and "Christoph Ann" not in kept, kept
+    # a challenge page with HTTP 200 is bot protection; a script-built list is reported, not read
+    calls = []
+    pages = {"https://www.aau.example/robots.txt": (200, "User-agent: *\nDisallow:\n"),
+             "https://www.aau.example/": (200, fixture("web_challenge.html")),
+             "https://www.uu.example/robots.txt": (200, "User-agent: *\nDisallow:\n"),
+             "https://www.uu.example/": (200, '<html><body><a href="/staff/">Staff</a> <a href="/medewerkers/">Medewerkers</a>'
+                                               ' entrepreneurship</body></html>'),
+             "https://www.uu.example/staff/": (200, fixture("web_script_list.html")),
+             "https://www.uu.example/medewerkers/": (200, fixture("web_script_list.html"))}
+
+    def fetch(url):
+        calls.append(url)
+        v = pages.get(url, (404, ""))
+        return v[0], v[1], "text/html"
+    with tempfile.TemporaryDirectory() as tmp:
+        client = wf.WebClient(Path(tmp), "test", fetcher=fetch, sleep=lambda s: None)
+        res = wf.crawl_institution(inst("Klagenfurt", "AT", "aau.example"), client, MGMT, dict(wf.DEFAULTS), budget=5)
+        assert any("bot protection" in n for n in res.notes) and not res.hits, res.notes
+        assert sum(1 for c in calls if "aau.example" in c and not c.endswith("robots.txt")) <= 2   # stops at once
+        res = wf.crawl_institution(inst("Utrecht", "NL", "uu.example"), client, MGMT, dict(wf.DEFAULTS), budget=5)
+        assert res.js_pages == 2, res.pages
+    got, _, _ = people("web_cards_uw_en.html", "https://historia.uw.edu.pl/en/department/medieval-history/", "PL",
+                       MEDIEVAL, "University of Warsaw", "uw.edu.pl")
+    same_names(got, {"Konrad Bobiatyński", "Grzegorz Pac", "Piotr Okniński"})     # title on the line before the name
+    assert all(h.field_ok for h in got.values()) and got["Piotr Okniński"].title_class == "Habilitated"
+    print("7 OK: chair names, family names in brackets, own-field rule, challenge pages, script-built lists, "
+          "title before the name")
+
+
 if __name__ == "__main__":
     test_text_rules()
     test_pages()
@@ -371,4 +434,5 @@ if __name__ == "__main__":
     test_full_run_and_worklist()
     test_institutions_from_database_rows()
     test_bat_file()
+    test_precision_rules()
     print("web complement tests passed")
