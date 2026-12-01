@@ -164,7 +164,7 @@ PEOPLE_WORDS = {
            "persons", "researchers", "academic staff", "our team", "leadership", "principal investigators",
            "group leaders", "research groups", "chair", "professorship"],
     "de": ["team", "personen", "personal", "mitarbeiter", "mitarbeitende", "professuren", "professoren",
-           "professorinnen", "lehrstuhl", "lehrstuhle", "lehrstuehle", "leitung", "personenverzeichnis", "arbeitsgruppe", "arbeitsgruppen", "forschungsgruppe",
+           "professorinnen", "lehrstuhl", "lehrstuhle", "lehrstuehle", "personenverzeichnis", "arbeitsgruppe", "arbeitsgruppen", "forschungsgruppe",
            "forschungsgruppen", "fachgebiet", "professur", "beschaftigte"],
     "fr": ["equipe", "equipes", "personnel", "membres", "annuaire", "enseignants", "chercheurs", "professeurs",
            "direction", "laboratoire"],
@@ -433,6 +433,8 @@ def heading_group(text: str) -> str | None:
 
 
 # ------------------------------------------------------------------------------------ field terms
+NAV_GENERIC = {"management", "business", "studies", "science", "sciences", "research", "economics", "social",
+               "development", "policy", "systems", "technology", "society", "culture", "international"}
 TERM_STOP = {"and", "the", "of", "for", "und", "der", "die", "das", "des", "von", "van", "de", "la", "le", "les",
              "di", "del", "della", "en", "et", "och", "og", "og", "i", "w", "z", "a", "e", "y", "da", "do", "dos"}
 
@@ -488,17 +490,21 @@ class FieldTerms:
         s, w = self.hits(text)
         return bool(s or w), s + w
 
-    def nav_tokens(self) -> list[re.Pattern]:
-        """Single words of the main terms (and their translations): 'Geschichte', 'storia', 'business',
-        'entrepreneurship'. A link whose text holds one leads toward the field's faculty or department."""
+    def nav_tokens(self) -> list[tuple[re.Pattern, int]]:
+        """Single words of the main terms (and their translations), with a weight: 'Geschichte', 'storia',
+        'entrepreneurship' count 3, broad words ('management', 'business') 1. A link whose text holds one leads
+        toward the field's faculty or department. The stems are longer than for page text, so that
+        'Unternehmertum' does not match 'Unternehmen'."""
         if not hasattr(self, "_nav"):
             seen, out = set(), []
-            for _, pats in self.strong:
-                for p in pats:
-                    stem = p.pattern.split(")", 1)[1].split("(?!", 1)[0].replace("\\", "")
-                    if p.pattern not in seen and len(stem) >= 5:
-                        seen.add(p.pattern)
-                        out.append(p)
+            for label, _ in self.strong:
+                for tok in re.findall(r"[^\W\d_]+", fold(label)):
+                    if len(tok) < 5 or tok in TERM_STOP or tok in seen:
+                        continue
+                    seen.add(tok)
+                    stem = tok[: max(6, len(tok) - 3)]
+                    weight = 1 if tok in NAV_GENERIC else 3
+                    out.append((re.compile(r"(?<![^\W_])" + re.escape(stem)), weight))
             self._nav = out
         return self._nav
 
@@ -776,7 +782,10 @@ def parse_page(html: str, url: str) -> Page:
     soup = BeautifulSoup(scrub(html or ""), "html.parser")
     title = clean(soup.title.get_text(" ")) if soup.title else ""
     published = soup.find("meta", attrs={"property": "article:published_time"})
-    article = bool(published) or bool(re.search(r'"@type"\s*:\s*"(?:NewsArticle|BlogPosting|Event)"', html or ""))
+    body = soup.find("body")
+    body_class = " ".join(body.get("class") or []) if body is not None else ""
+    article = bool(re.search(r'"@type"\s*:\s*"(?:NewsArticle|BlogPosting)"', html or "")) or bool(
+        re.search(r"\b(?:single-post|post-template-default|tag-\d+|category-\d+|blog)\b", body_class))
     links = []
     for a in soup.find_all("a", href=True):
         href = a.get("href") or ""
@@ -863,6 +872,7 @@ def parse_page(html: str, url: str) -> Page:
     return Page(url, title, h1, blocks, links, text, article)
 
 
+NEWS_TITLE_RX = re.compile(r"\bnews\b|nieuws|notizie|aktuell|actualit|noticia|press release|blog")
 PROGRAMME_SEGMENTS = {"study", "studies", "studium", "studia", "studiare", "studieren", "studeren", "etudes",
                       "admission", "admissions", "programs", "programmes", "program", "programme", "courses",
                       "summer-school", "summerschool", "winter-school", "executive-education", "weiterbildung",
@@ -1160,6 +1170,17 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
                             url=page.url, institution_key=inst.key, field_terms=flabels, how=how,
                             page_title=clean(page.title)[:120], external=external, field_ok=field_ok,
                             note=name_note))
+    # a person's own page (the heading is the person): only that person counts, and the page shows their field
+    head = page.h1 or re.split(r"\s[-|–—]\s", page.title)[0]
+    head_names = find_names(head, stop, stems) if head and len(head) <= 90 else []
+    if len(head_names) == 1 and len(topic_words(PREFIX_RX.sub(" ", head.replace(head_names[0][2], " ")))) <= 1:
+        me = head_names[0][2]
+        hits = [h for h in hits if same_person(h.name, me)]
+        body = " ".join(b.text for b in blocks[:60])[:5000]
+        ok, labels = terms.any_hit(body)
+        for h in hits:
+            h.field_ok, h.field_terms = ok, labels[:6]
+            h.unit = h.unit if h.unit and not same_person(h.unit, me) else clean(page.title)[:120]
     if entries >= 3 and not is_people_page:
         for h in hits:              # a list of several people is a people page
             if h.confidence == "medium" and h.how != "section" and h.title_class not in WEAK_CLASSES and not external:
@@ -1758,13 +1779,58 @@ def surname_tokens(inst) -> set[str]:
     return out
 
 
+HUB_WORDS = ["faculties", "faculty", "fakultaten", "fakultat", "fachbereiche", "fachbereich", "departments", "schools",
+             "dipartimenti", "facolta", "faculteiten", "facultades", "facultes", "wydzialy", "instytuty", "katedry",
+             "fakulty", "karek", "fakultetai", "fakultates", "teaduskonnad", "tiedekunnat", "fakulteter", "fakulteten",
+             "institutes", "institute", "institutionen", "institutter", "laitokset", "lehrstuhle", "lehrstuehle",
+             "professuren", "chairs", "seminare", "abteilungen", "departements", "departamentos", "struttura", "strutture",
+             "organisation", "organization", "organisatie", "organigramm", "structure", "struktura", "struktur",
+             "sezioni", "afdelingen", "vakgroepen", "units", "research units", "fakultaten und institute",
+             "faculties and institutes", "organizzazione", "jednostki", "wydzialy i jednostki", "ustavy", "intezetek"]
+HUB_RX = words_rx(HUB_WORDS)
+NEWS_SEGMENTS = {"tag", "tags", "category", "categories", "kategorie", "articoli", "artikel", "magazine", "blog", "blogs",
+                 "bloggen", "news", "nieuws", "notizie", "aktuelles", "actualites", "noticias", "aktualnosci", "press",
+                 "presse", "events", "event", "agenda", "veranstaltungen", "kalender", "calendar", "page", "archive",
+                 "archiv", "feed", "rss"}
+NEWS_HOST_RX = re.compile(r"^(?:magazine|news|blog|blogs|press|presse|nieuws|notizie|events?)\.", re.I)
+
+
+def twin_key(url: str) -> str:
+    """Language twins and spelling variants of one page share a key: /en/x/, /de/x.html and /x count once."""
+    p = urlsplit(url)
+    segs = [x for x in (p.path or "/").split("/") if x and not LANG_SEG_RX.match(x)]
+    if segs:
+        segs[-1] = re.sub(r"\.(?:s?html?|php|aspx?)$", "", segs[-1])
+    host = (p.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    q = "&".join(x for x in sorted(p.query.split("&")) if x and not x.lower().startswith(("lang=", "language=", "l=")))
+    return host + "/" + "/".join(s.lower() for s in segs) + ("?" + q if q else "")
+
+
+def known_names_regex(inst) -> re.Pattern | None:
+    """The finder's people at this institution (lists and below the line), as "given ... family" in folded text."""
+    alts = set()
+    for n in getattr(inst, "known", []) or []:
+        toks = [t for t in name_tokens(n) if len(t) > 1]
+        if len(toks) >= 2 and len(toks[-1]) >= 3:
+            alts.add(re.escape(toks[0]) + r"\W+(?:[a-z]\w*\W+){0,2}" + re.escape(toks[-1]))
+    if not alts:
+        return None
+    return re.compile(r"(?<![a-z])(?:" + "|".join(sorted(alts)) + r")(?![a-z])")
+
+
 def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: dict, budget: int, log=print,
                       deadline: float | None = None, extract: bool = True) -> Crawl:
-    """Best-first reading of one institution's site, spent breadth-first on the field's units: links whose text
-    or address holds the field's words (in any of its translations), people or unit words, the department
-    names and the family names of the finder's people there score high; at most branch_pages pages per site
-    branch (host + first folder) until that branch shows the field, and at most 2 pages next to each other
-    (single profile pages) before the list page above them is read."""
+    """Read one institution's own site toward the field's units, best page first.
+
+    A link scores by its text and address: a hub of faculties or departments (in the country's languages),
+    the field's words in any translation, people and unit words, department names the finder's people give
+    in ORCID, and the finder's people themselves (their family names in addresses, their names in link text).
+    A page that names two or more of the finder's people is a unit page of the field: its links count more.
+    News, tags, events and study programmes are not followed; language twins of a page are read once; at most
+    branch_pages pages per site branch until it shows the field, at most 2 profile pages side by side before
+    the list above them; the sitemap of each unit site that looks like the field's is read."""
     res = Crawl()
     base = set(inst.domains)
     if not base:
@@ -1775,6 +1841,7 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
     nav = terms.nav_tokens()
     surnames = surname_tokens(inst)
     sur_rx = re.compile(r"(?<![a-z])(?:" + "|".join(sorted(map(re.escape, surnames))) + r")(?![a-z])") if surnames else None
+    known_rx = known_names_regex(inst)
     branch_cap = int(opts.get("branch_pages", 5) or 5)
     homes = []
     if inst.homepage and reg_domain(host_of(inst.homepage)) in base:
@@ -1783,29 +1850,39 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
     heap: list = []
     order = [0]
     seen: set[str] = set()
+    seen_twins: set[str] = set()
     branch_reads: dict[str, int] = {}
     branch_good: set[str] = set()
     sibling_reads: dict[str, int] = {}
-    sitemap_left = [int(opts.get("sitemaps_per_institution", 3))]
+    sitemap_left = [int(opts.get("sitemaps_per_institution", 3)) + 3]
     sitemap_hosts: set[str] = set()
     js_pages, robots_refused, field_pages = [0], [0], [0]
 
     def score(url, anchor):
+        p = urlsplit(url)
+        segs = {x.lower() for x in (p.path or "").split("/") if x}
+        if segs & NEWS_SEGMENTS or NEWS_HOST_RX.match(p.hostname or ""):
+            return None
         sc = score_link(url, anchor, people_rx, terms, inst.unit_hints)
         if sc is None:
             return None
-        txt = fold(unquote(url).replace("-", " ").replace("_", " ").replace("/", " ") + " " + anchor)
-        sc += 2 * min(2, sum(1 for p in nav if p.search(txt)))
+        a = fold(anchor)
+        txt = fold(unquote(url).replace("-", " ").replace("_", " ").replace("/", " ").replace(".", " ") + " " + anchor)
+        sc += min(6, sum(w for q, w in nav if q.search(txt)))
+        if HUB_RX.search(a) or HUB_RX.search(fold(unquote(p.path).replace("-", " ").replace("_", " ").replace("/", " "))):
+            sc += 4
         if sur_rx and sur_rx.search(txt):
-            sc += 5
+            sc += 4
+        if known_rx and known_rx.search(a):
+            sc += 4
         return sc
 
     def push(url, sc, depth, external=False):
         url = url.split("#")[0]
-        if url in seen or sc is None:
+        if url in seen or sc is None or twin_key(url) in seen_twins:
             return
         order[0] += 1
-        heapq.heappush(heap, (-(sc * 10 - depth * 3), order[0], url, depth, external, sc))
+        heapq.heappush(heap, (-(sc * 10 - depth * 4), order[0], url, depth, external, sc))
 
     def sitemap(host_url):
         h = host_of(host_url)
@@ -1816,7 +1893,8 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
         if rob is None:
             return
         n = min(2, sitemap_left[0])
-        got = read_sitemaps(client, rob, host_url, n, people_rx, terms, base, log, scorer=score)
+        got = read_sitemaps(client, rob, urlunsplit(("https", h, "/", "", "")), n, people_rx, terms, base, log,
+                            scorer=score)
         sitemap_left[0] -= n
         for sc, u in got[:150]:
             push(u, sc, 1)
@@ -1826,9 +1904,8 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
     for h in homes[:1]:
         push(h, 100, 0)
     for sd in inst.seeds[:6]:
-        push(sd, 10, 1)
-        if parent_of(sd):
-            push(parent_of(sd), 11, 1)
+        if urlsplit(sd).path.strip("/").count("/") >= 1:
+            push(sd, 6, 1)
     rob = client.robots(homes[0]) if homes else None
     if rob is None and homes and client.blocked(host_of(homes[0])):
         res.notes.append(f"{host_of(homes[0])}: {client.blocked(host_of(homes[0]))}")
@@ -1847,10 +1924,11 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
             res.notes.append("time limit reached")
             break
         _, _, url, depth, external, sc = heapq.heappop(heap)
-        if url in seen:
+        tk = twin_key(url)
+        if url in seen or tk in seen_twins:
             continue
         br, par = branch_of(url), parent_of(url)
-        if depth > 0 and branch_reads.get(br, 0) >= branch_cap and br not in branch_good and sc < 12:
+        if depth > 0 and branch_reads.get(br, 0) >= branch_cap and br not in branch_good and sc < 14:
             continue                        # this part of the site has not shown the field: spend pages elsewhere
         if depth > 0 and par and sibling_reads.get(par, 0) >= 2 and not (sur_rx and sur_rx.search(fold(unquote(url)))):
             if par not in seen:
@@ -1867,6 +1945,9 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
                 robots_refused[0] += 1
             res.pages.append((url, "not read", False, r.note))
             continue
+        seen_twins.add(tk)
+        if r.url and r.url != url:
+            seen_twins.add(twin_key(r.url))
         pages += 1
         branch_reads[br] = branch_reads.get(br, 0) + 1
         if par:
@@ -1881,23 +1962,24 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
             continue
         relevant, labels = terms.relevant(page.text)
         kind = page_kind(page)
-        kept = relevant and not kind
+        density = len({m.group(0) for m in known_rx.finditer(fold(page.text))}) if known_rx else 0
+        kept = (relevant or density >= 2) and not kind
         if relevant:
             res.field_seen = True
             field_pages[0] += 1
-        why = kind or ("" if relevant else "no field terms")
+        why = kind or ("" if kept else "no field terms")
         if kept and extract:
             hits, entries = extract_people(page, inst, terms, people_rx, external=external)
             res.hits += hits
-            if any(h.field_ok for h in hits):
+            if any(h.field_ok for h in hits) or density >= 2:
                 branch_good.add(br)
-            why = f"{len(hits)} kept of {entries} people"
-        if relevant and host_of(r.url or url) not in sitemap_hosts and depth <= 3:
-            sitemap(r.url or url)            # a unit's own site: its sitemap lists its people pages
+            why = f"{len(hits)} kept of {entries} people" + (f"; {density} of the finder's people named" if density else "")
         res.pages.append((r.url or url, r.status, kept, why))
+        if kind in ("news", "events", "job advert", "publications"):
+            continue                        # links in news items lead to more news
         if external:
             continue
-        bonus = 2 if relevant else -2
+        bonus = (2 if relevant else -2) + (4 if density >= 2 else 0)
         for link, anchor in page.links:
             lh = host_of(link)
             if not lh:
@@ -1906,9 +1988,11 @@ def crawl_institution(inst: Inst, client: WebClient, terms: FieldTerms, opts: di
             s2 = score(link, anchor)
             if s2 is None:
                 continue
+            if same and lh not in sitemap_hosts and lh != host_of(url) and s2 >= 6:
+                sitemap(link)               # a unit's own site that looks like the field's: its sitemap first
             if same and depth < 6 and s2 >= 1:
                 push(link, s2 + bonus, depth + 1)
-            elif not same and s2 >= 5 and depth < 3 and not any(b in lh for b in WebClient.BLOCKED_HOSTS):
+            elif not same and s2 >= 6 and depth < 3 and not any(b in lh for b in WebClient.BLOCKED_HOSTS):
                 push(link, s2 - 2, depth + 1, external=True)    # a unit's own site, linked from the institution
     res.js_pages, res.robots_refused, res.field_pages = js_pages[0], robots_refused[0], field_pages[0]
     return res
