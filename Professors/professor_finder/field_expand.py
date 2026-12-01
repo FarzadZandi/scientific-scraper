@@ -43,6 +43,7 @@ import math
 import os
 import re
 import sys
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from pathlib import Path
@@ -209,11 +210,46 @@ def settings(cfg: dict) -> dict:
     return opts
 
 
+def clean_term(term, min_len: int = 3) -> str:
+    """The term with spaces tidied, or "" when it is too short or has no letter (no ";", "a", "12")."""
+    t = " ".join(str(term or "").split())
+    return t if len(t) >= min_len and any(ch.isalpha() for ch in t) else ""
+
+
+def as_list(value) -> list:
+    """A list from a list, or from one string that holds several entries separated by semicolons (as OpenAlex
+    gives a topic's legacy_keywords). A string is never iterated character by character."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [p for p in re.split(r"\s*;\s*", value) if p.strip()]
+    if isinstance(value, (list, tuple, set)):
+        return list(value)
+    return [value]
+
+
+_EUROPEAN_SCRIPTS = ("LATIN", "GREEK", "CYRILLIC", "FEMININE ORDINAL", "MASCULINE ORDINAL")
+
+
+def fits_script(name: str, lang: str) -> bool:
+    """For the European languages of LANGUAGE_NAMES, a name must be written in Latin, Greek or Cyrillic letters
+    (Wikidata sometimes lists Chinese aliases under Ukrainian, for example). Modifier letters such as the
+    Ukrainian apostrophe are fine."""
+    if lang not in LANGUAGE_NAMES:
+        return True
+    for ch in str(name):
+        if (ch.isalpha() and unicodedata.category(ch) != "Lm"
+                and not unicodedata.name(ch, "").startswith(_EUROPEAN_SCRIPTS)):
+            return False
+    return True
+
+
 def parse_keywords(text) -> list[str]:
+    """The user's keywords: split at commas, semicolons or new lines; each needs a letter and two characters."""
     parts = text if isinstance(text, (list, tuple)) else re.split(r"[,;\n]+", str(text or ""))
     out, seen = [], set()
     for p in parts:
-        k = " ".join(str(p).split())
+        k = clean_term(p, min_len=2)
         if k and fold(k) not in seen:
             seen.add(fold(k))
             out.append(k)
@@ -698,16 +734,22 @@ def pick_subfield(core: dict, adjacent: dict, author_counts: dict, pool_size: in
 
 # ----------------------------------------------------------------------------- keywords and translations
 def topic_keywords(topic: dict) -> list[tuple[str, float]]:
-    """(keyword, score) pairs of a topic: the October 2026 keyword list with scores and the old phrases."""
+    """(keyword, score) pairs of a topic: the October 2026 keyword list with scores and the old phrases.
+    OpenAlex gives legacy_keywords as one string ("Entrepreneurial Orientation; Opportunity Recognition; ..."),
+    so it is split at the semicolons; terms shorter than 3 characters or without a letter are dropped."""
     out = []
-    for k in topic.get("keywords") or []:
+    for k in as_list(topic.get("keywords")):
         if isinstance(k, dict):
-            out.append((k.get("display_name") or "", float(k.get("score") or 0.5)))
-        else:
+            try:
+                score = float(k.get("score") or 0.5)
+            except (TypeError, ValueError):
+                score = 0.5
+            out.append((k.get("display_name") or "", score))
+        elif k is not None:
             out.append((str(k), 0.5))
-    for k in topic.get("legacy_keywords") or []:
-        out.append((k.get("display_name") or "" if isinstance(k, dict) else str(k), 0.3))
-    return [(n.strip(), s) for n, s in out if n and n.strip()]
+    for k in as_list(topic.get("legacy_keywords")):
+        out.append(((k.get("display_name") or "") if isinstance(k, dict) else str(k), 0.3))
+    return [(t, s) for t, s in ((clean_term(n), s) for n, s in out) if t]
 
 
 def related_keywords(keywords, core: dict, meta: dict, translations: list, opts: dict) -> list[dict]:
@@ -732,8 +774,9 @@ def related_keywords(keywords, core: dict, meta: dict, translations: list, opts:
     out = out[:opts["max_related_keywords"]]
     have = {fold(r["term"]) for r in out} | mine
     for t in translations:
-        for alias in t.get("aliases_en") or []:
-            if fold(alias) not in have:
+        for alias in as_list(t.get("aliases_en")):
+            alias = clean_term(alias)
+            if alias and fold(alias) not in have:
                 have.add(fold(alias))
                 out.append({"term": alias, "score": None, "theme": t["keyword"], "topics": [],
                             "source": f"Wikidata, other English name of {t['qid']} (check)"})
@@ -840,6 +883,22 @@ def choose_item(term: str, results: list) -> tuple[list, list]:
     return order, rows
 
 
+def label_value(ent: dict, lang: str) -> str:
+    """A Wikidata item's label in one language ("" when there is none)."""
+    label = ((ent or {}).get("labels") or {}).get(lang)
+    return str((label.get("value") if isinstance(label, dict) else label) or "")
+
+
+def alias_values(ent: dict, lang: str) -> list[str]:
+    """A Wikidata item's aliases in one language, as plain strings (never split into characters)."""
+    out = []
+    for a in as_list(((ent or {}).get("aliases") or {}).get(lang)):
+        v = a.get("value") if isinstance(a, dict) else a
+        if v:
+            out.append(str(v))
+    return out
+
+
 def translate(client: Client, keywords, languages, log=print) -> list[dict]:
     out = []
     for kw in keywords:
@@ -882,16 +941,17 @@ def translate(client: Client, keywords, languages, log=print) -> list[dict]:
             if lang == "en":
                 continue
             names = []
-            label = ((ent.get("labels") or {}).get(lang) or {}).get("value")
-            if label:
-                names.append(label)
-            for a in (ent.get("aliases") or {}).get(lang) or []:
-                v = a.get("value")
-                if v and v not in names:
+            for v in [label_value(ent, lang)] + alias_values(ent, lang):
+                v = clean_term(v)
+                if v and fits_script(v, lang) and v not in names:
                     names.append(v)
             if names:
                 labels[lang] = names[:4]
-        aliases = [a.get("value") for a in (ent.get("aliases") or {}).get("en") or [] if a.get("value")]
+        aliases = []
+        for v in alias_values(ent, "en"):
+            v = clean_term(v)
+            if v and v not in aliases:
+                aliases.append(v)
         rec.update(qid=chosen["qid"], label=chosen["label"], description=chosen["description"], labels=labels,
                    aliases_en=aliases[:6], status="check", note=f'{chosen["reason"]}; {chosen["classes"]}')
         log(f'Translations for "{kw}": {len(labels)} languages from Wikidata {chosen["qid"]} '
@@ -1333,14 +1393,36 @@ def wildcard(term: str) -> str:
 
 
 def fit_themes(res: dict) -> dict:
+    """The fit terms --write saves: per keyword, the keyword itself plus its best related keywords. A related keyword
+    needs 3 characters and a letter, so no ";" or "a" (the user's own keyword is kept as typed)."""
     o = res["settings"]
     out = {}
     for kw in res["keywords"]:
         terms = [wildcard(kw)]
         for r in res["related_keywords"]:
-            if r["theme"] == kw and r["score"] is not None and len(terms) <= o["terms_per_theme"]:
-                terms.append(wildcard(r["term"]))
+            term = clean_term(plain(r.get("term") or ""))
+            if r["theme"] == kw and r["score"] is not None and term and len(terms) <= o["terms_per_theme"]:
+                terms.append(wildcard(term))
         out[kw] = {"weight": int(o["fit_weight"]), "terms": list(dict.fromkeys(terms))}
+    return out
+
+
+def clean_translations(translations) -> dict:
+    """Keyword -> {language: names} for the settings file, keeping only names with 3 characters, a letter and a
+    script that fits the language."""
+    out = {}
+    for t in translations or []:
+        labels = {}
+        for lang, names in (t.get("labels") or {}).items():
+            keep = []
+            for v in as_list(names):
+                v = clean_term(v)
+                if v and fits_script(v, lang) and v not in keep:
+                    keep.append(v)
+            if keep:
+                labels[lang] = keep
+        if labels:
+            out[t["keyword"]] = labels
     return out
 
 
@@ -1368,7 +1450,7 @@ def config_values(res: dict, data: dict, keep_current: bool = False, core_only: 
                 kept_old.append(tid)
     old_fit = data.get("fit_terms") if isinstance(data.get("fit_terms"), dict) else {}
     profile_old = data.get("field_profile") if isinstance(data.get("field_profile"), dict) else {}
-    generated_before = set(profile_old.get("fit_themes") or [])
+    generated_before = set(as_list(profile_old.get("fit_themes")))
     fit = {k: v for k, v in old_fit.items() if k not in generated_before}
     own = {str(k).lower() for k in fit}
     generated = []
@@ -1388,9 +1470,10 @@ def config_values(res: dict, data: dict, keep_current: bool = False, core_only: 
         "core_journals": {"recommended": j.get("recommend"), "before": data.get("core_journals_only"),
                           "why": j.get("text", "")},
         "fit_themes": generated,
-        "related_keywords": [r["term"] for r in res["related_keywords"]],
+        "related_keywords": list(dict.fromkeys(t for t in (clean_term(r.get("term")) for r in res["related_keywords"])
+                                               if t)),
         "translations_status": "check",
-        "translations": {t["keyword"]: t["labels"] for t in res["translations"] if t.get("labels")},
+        "translations": clean_translations(res["translations"]),
     }
     values = {"topics": topics, "topic_weights": weights, "fit_terms": fit}
     if j.get("recommend") is not None:

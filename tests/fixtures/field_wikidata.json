@@ -1,5 +1,5 @@
 {
- "_about": "Wikidata answers for tests/test_field_expand.py. Descriptions follow the 29 Nov 2026 live runs; some item IDs are invented stand-ins. classes: P31 (instance of) and P279 (subclass of).",
+ "_about": "Wikidata answers for tests/test_field_expand.py. Descriptions follow the 29 Nov 2026 live runs; some item IDs are invented stand-ins. classes: P31 (instance of) and P279 (subclass of). Junk the translations must drop: the Chinese alias under uk, S, - and FB.",
  "search": {
   "entrepreneurship": [
    {
@@ -130,7 +130,8 @@
    "aliases": {
     "en": [
      "family firm",
-     "family-owned business"
+     "family-owned business",
+     "FB"
     ]
    }
   },
@@ -140,7 +141,17 @@
     "de": "Strategie",
     "fr": "stratégie"
    },
-   "aliases": {}
+   "aliases": {
+    "uk": [
+     "战略管理"
+    ],
+    "de": [
+     "S"
+    ],
+    "en": [
+     "-"
+    ]
+   }
   },
   "Q27992545": {
    "labels": {

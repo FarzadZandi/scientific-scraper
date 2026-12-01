@@ -1,5 +1,5 @@
 {
- "_about": "Small invented OpenAlex world for tests/test_field_expand.py. Topic IDs echo real ones, counts are made up.",
+ "_about": "Small invented OpenAlex world for tests/test_field_expand.py. Topic IDs echo real ones, counts are made up. legacy is one string with semicolons, as OpenAlex gives legacy_keywords; the entries x, 12, a, c and 7 are junk the field expansion must drop.",
  "total": 10000000,
  "core_total": 3000000,
  "first_page": 5,
@@ -28,12 +28,13 @@
     [
      "New Venture Creation",
      0.6
+    ],
+    [
+     "a",
+     0.85
     ]
    ],
-   "legacy": [
-    "Entrepreneurship",
-    "Self-Efficacy"
-   ]
+   "legacy": "Entrepreneurship; Self-Efficacy; ; x; 12"
   },
   "T13276": {
    "name": "University-Industry-Government Innovation Models",
@@ -397,7 +398,8 @@
      "Crusades",
      0.95
     ]
-   ]
+   ],
+   "legacy": "Crusades; ; c; 7"
   },
   "T14021": {
    "name": "Medieval European Literature and History",

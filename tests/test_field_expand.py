@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+import unicodedata
 from collections import defaultdict
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -37,7 +38,8 @@ def topic_obj(tid):
             "field": {"id": f"https://openalex.org/fields/{t['field'][0]}", "display_name": t["field"][1]},
             "keywords": [{"id": "https://openalex.org/keywords/" + n.lower().replace(" ", "-"), "display_name": n,
                           "score": s} for n, s in t.get("keywords", [])],
-            "legacy_keywords": t.get("legacy", []), "siblings": siblings}
+            # as OpenAlex gives it: one string, the old phrases separated by semicolons
+            "legacy_keywords": t.get("legacy", ""), "siblings": siblings}
 
 
 def author_obj(aid):
@@ -205,6 +207,43 @@ def make_cfg(folder: Path, key="fake-key", crlf=False) -> Path:
     return path
 
 
+EUROPEAN = ("LATIN", "GREEK", "CYRILLIC")
+
+
+def junk(term) -> bool:
+    """A keyword no search can use: under 3 characters or without a letter (";", "a", "12"), the star aside."""
+    t = str(term).strip().rstrip("*").strip()
+    return len(t) < 3 or not any(ch.isalpha() for ch in t)
+
+
+def foreign_script(name) -> bool:
+    return any(ch.isalpha() and not unicodedata.name(ch, "").startswith(EUROPEAN) for ch in str(name))
+
+
+def assert_clean_result(res):
+    """No junk in what a run hands on: related keywords, other English names and translations."""
+    bad = [r["term"] for r in res["related_keywords"] if junk(r["term"])]
+    assert not bad, f"junk related keywords: {bad}"
+    for t in res["translations"]:
+        bad = [a for a in t["aliases_en"] if junk(a)]
+        bad += [(lang, n) for lang, names in t["labels"].items() for n in names if junk(n) or foreign_script(n)]
+        assert not bad, f'junk translations of "{t["keyword"]}": {bad}'
+
+
+def assert_clean_config(raw):
+    """No junk in what --write saved: the generated fit terms, the related keywords and the translations."""
+    prof = raw["field_profile"]
+    assert prof["fit_themes"]
+    for theme in prof["fit_themes"]:
+        bad = [x for x in raw["fit_terms"][theme]["terms"] if junk(x)]
+        assert not bad, f'junk fit terms in "{theme}": {bad}'
+    bad = [x for x in prof["related_keywords"] if junk(x)]
+    assert not bad, f"junk related keywords saved: {bad}"
+    for kw, labels in prof["translations"].items():
+        bad = [(lang, n) for lang, names in labels.items() for n in names if junk(n) or foreign_script(n)]
+        assert not bad, f'junk translations of "{kw}" saved: {bad}'
+
+
 def test_management_field():
     with tempfile.TemporaryDirectory() as tmp:
         cfg = config.load(make_cfg(Path(tmp)))
@@ -270,6 +309,11 @@ def test_management_field():
         assert rel["Triple Helix"]["theme"] in ("entrepreneurship", "innovation management")
         assert "Entrepreneurship" not in rel                              # the user's own keyword
         assert "Wikidata" in rel["family firm"]["source"]
+        # no single characters: legacy_keywords is one string, split at the semicolons ("x", "12", "a" dropped)
+        assert_clean_result(res)
+        assert rel["Self-Efficacy"]["score"] == 0.3 and "FB" not in rel
+        assert "uk" not in tr["strategy"]["labels"] and tr["strategy"]["labels"]["de"] == ["Strategie"]
+        assert tr["family business"]["aliases_en"] == ["family firm", "family-owned business"]
         assert res["cost"]["requests"] == len(http.calls)
         # workbook
         path = fe.write_excel(res, Path(tmp) / "out" / "Field_test.xlsx")
@@ -320,6 +364,8 @@ def test_medieval_history():
         tr = res["translations"][0]
         assert tr["qid"] == "Q27992545" and tr["labels"]["de"] == ["Mittlere Geschichte"]
         assert tr["labels"]["pl"] == ["historia średniowiecza"] and "academic discipline" in tr["note"]
+        assert_clean_result(res)
+        assert [r["term"] for r in res["related_keywords"]].count("Crusades") == 1
 
 
 def test_without_key():
@@ -381,6 +427,8 @@ def test_write_config_and_keep():
         assert prof["translations"]["family business"]["de"] == ["Familienunternehmen"]
         assert (prof["core_topics"], prof["adjacent_topics"], prof["subfield_topics"]) == (8, 4, 1)
         assert prof["broad_keywords"] == ["strategy"]
+        assert_clean_config(raw)
+        assert "uk" not in prof["translations"]["strategy"] and "Self-Efficacy" in prof["related_keywords"]
         Finder(cfg)                                                       # today's finder reads the new config
         # K for another field: earlier topics stay as "manual", earlier generated fit themes are replaced
         os.environ["FIELD_KEYWORDS"] = "medieval history"
@@ -393,6 +441,7 @@ def test_write_config_and_keep():
         assert raw["topic_weights"]["T10595"]["tier"] == "core" and raw["topic_weights"]["T10058"]["tier"] == "manual"
         assert raw["topic_weights"]["T12886"]["tier"] == "adjacent" and raw["topic_weights"]["T30002"]["tier"] == "subfield"
         assert set(raw["fit_terms"]) == {"Digitalization", "medieval history"}
+        assert_clean_config(raw)
         assert raw["core_journals_only"] is False and raw["field_profile"]["kept_from_before"] == 13
         assert len(list(out.glob("professors_config_*.yaml.bak"))) == 2
         # core only
@@ -410,6 +459,29 @@ def test_write_config_and_keep():
         assert fe.main(["--keywords", " , ", "--config", str(path)], http=FakeHttp()) == 2
         assert fe.main(["--keywords", "strategy", "--config", str(folder / "missing.yaml"), "--write"],
                        http=FakeHttp()) == 1
+
+
+def test_junk_from_before_is_replaced():
+    """A settings file saved before the fix, with single characters in a generated fit theme and in the related
+    keywords, is clean again after the next save of a field; the owner's own themes stay as they are."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = make_cfg(Path(tmp))
+        text = path.read_text(encoding="utf-8").replace(
+            "fit_terms:\n", "fit_terms:\n  medieval history:\n    weight: 2\n    terms:\n    - medieval history*\n"
+                            "    - ;\n    - a\n    - c\n")
+        text += "field_profile:\n  fit_themes:\n  - medieval history\n  related_keywords:\n  - ;\n  - a\n  - Crusades\n"
+        path.write_text(text, encoding="utf-8")
+        before = yaml.safe_load(text)
+        assert junk(";") and ";" in before["fit_terms"]["medieval history"]["terms"]
+        assert fe.main(["--keywords", "medieval history", "--config", str(path), "--write", "--no-excel"],
+                       http=FakeHttp()) == 0
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert set(raw["fit_terms"]) == {"Digitalization", "medieval history"}
+        assert raw["fit_terms"]["Digitalization"] == {"weight": 3, "terms": ["digital*"]}
+        terms = raw["fit_terms"]["medieval history"]["terms"]
+        assert terms[0] == "medieval history*" and "middle ages*" in terms and "crusades*" in terms
+        assert raw["field_profile"]["fit_themes"] == ["medieval history"]
+        assert_clean_config(raw)
 
 
 def test_cost_cap():
@@ -442,6 +514,29 @@ def test_cost_cap():
 def test_helpers():
     assert fe.parse_keywords("entrepreneurship, Family business ;family Business\nstrategy, ") == [
         "entrepreneurship", "Family business", "strategy"]
+    assert fe.parse_keywords("AI, ;, a, 12, -, family business") == ["AI", "family business"]   # own keywords: 2+
+    # keywords: never a string read letter by letter, never shorter than 3 characters or without a letter
+    assert fe.as_list("Family Firms; Succession ;; x") == ["Family Firms", "Succession", "x"]
+    assert fe.as_list(["a; b"]) == ["a; b"] and fe.as_list(None) == [] and fe.as_list(5) == [5]
+    for term in [";", "a", "12", "  ", None, "-", "x1", "ab"]:
+        assert fe.clean_term(term) == "", term
+    assert fe.clean_term("  Family   Firms ") == "Family Firms" and fe.clean_term("R&D") == "R&D"
+    topic = {"keywords": [{"display_name": "Triple Helix", "score": 0.9}, {"display_name": "a", "score": 0.9},
+                          {"display_name": ";", "score": 0.8}],
+             "legacy_keywords": "Family Firms; ; x; 12; Succession"}
+    assert fe.topic_keywords(topic) == [("Triple Helix", 0.9), ("Family Firms", 0.3), ("Succession", 0.3)]
+    assert fe.topic_keywords({"legacy_keywords": ["Family Firms", "b"]}) == [("Family Firms", 0.3)]
+    assert fe.topic_keywords({"keywords": None, "legacy_keywords": None}) == []
+    assert not fe.fits_script("战略管理", "uk") and fe.fits_script("стратегія", "uk") and fe.fits_script("мʼясо", "uk")
+    assert fe.fits_script("στρατηγική", "el") and fe.fits_script("Strategie", "de") and fe.fits_script("战略管理", "zh")
+    res = {"settings": fe.settings({}), "keywords": ["history"],
+           "related_keywords": [{"term": t, "score": 1.0, "theme": "history"}
+                                for t in [";", "a", "12", '"x"', "Middle Ages", "Middle Ages"]]}
+    assert fe.fit_themes(res)["history"]["terms"] == ["history*", "middle ages*"]
+    assert fe.clean_translations([{"keyword": "strategy", "labels": {"uk": ["战略管理", "стратегія"],
+                                                                    "de": ["S", "Strategie"], "fr": [";"]}},
+                                  {"keyword": "x", "labels": {}}]) == {"strategy": {"uk": ["стратегія"],
+                                                                                    "de": ["Strategie"]}}
     assert fe.search_query("family business") == '"family business"' and fe.search_query("strategy") == "strategy"
     assert fe.search_query("kelp OR seaweed") == "kelp OR seaweed"
     assert fe.slug(["Médiéval history"]) == "medieval-history" and fe.slug([]) == "field"
@@ -503,6 +598,7 @@ if __name__ == "__main__":
     test_medieval_history()
     test_without_key()
     test_write_config_and_keep()
+    test_junk_from_before_is_replaced()
     test_cost_cap()
     test_bat_file()
     print("field expansion tests passed")
