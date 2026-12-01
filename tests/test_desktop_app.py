@@ -3,6 +3,8 @@ allowance used. Web traffic is faked (the field fixtures of test_field_expand.py
 where Tk and a display exist (Windows: run_tests.bat); elsewhere that part says it was skipped."""
 import shutil
 import sys
+import time
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
@@ -14,9 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scraper_app import defaults, field  # noqa: E402
-from scraper_app.workspace import (Workspace, estimate_text, explicit_countries, journals_value, merge_translations,  # noqa: E402
-                                   own_keywords, parse_usage, people_per_country, read_yaml, results_summary,
-                                   results_text, terms, update_yaml, usage_text, write_yaml)
+from scraper_app.workspace import (Workspace, coverage_text, estimate_text, explicit_countries, journals_value,  # noqa: E402
+                                   merge_translations, own_keywords, parse_usage, people_per_country, read_yaml,
+                                   results_summary, results_text, terms, update_yaml, usage_text, write_yaml)
 from professor_finder import config, field_expand as fe  # noqa: E402
 from professor_finder.finder import Finder  # noqa: E402
 import test_field_expand as tfe  # noqa: E402
@@ -522,6 +524,144 @@ def test_helpers():
         assert update_yaml(Path(temp) / "plain.yaml", {"z": 1}) and read_yaml(Path(temp) / "plain.yaml") == {"z": 1}
 
 
+def complete_project(temp):
+    """A project with a finder output, an institution database and the settings pointing at them."""
+    import test_coverage as tc
+    root, workspace = project(temp)
+    cfg, out = tc.setup(Path(temp))
+    js, _main, _more = tc.make_run(cfg, out)
+    data = read_yaml(Path(temp) / "professors_config.yaml")
+    data.update(country_groups=[{"name": "Europe", "countries": ["DE", "AT"], "max_per_country": 3}],
+                openalex_api_key="sample-local-key", web_complement={"institutions_per_country": 1})
+    write_yaml(workspace.prof_file, data)
+    return workspace, out, js, tc
+
+
+def fake_steps(workspace, out, tc, calls, fail=()):
+    """Stand-ins for the commands the app starts: what they print, and the files they write."""
+    from professor_finder import __main__ as finder_cli
+
+    def run(args, log, folder=None, keys=()):
+        calls.append(list(args))
+        lines = []
+        if args[0] == "professor_finder.institution_db":
+            book = out / "Institutions_Europe_2026-12-01_DE-AT.xlsx"
+            Workbook().save(book)
+            lines = ["10:00:00 OpenAlex: 40 requests, 3 answered from the cache, cost $0.0040 = 0.4% of the free daily "
+                     "allowance (limit for this run 40%).", f"10:00:01 Workbook ready: {book}"]
+        elif args[0] == "professor_finder.web_find":
+            book = out / f"Web_complement_2026-12-01_{len(calls)}.xlsx"
+            wb = Workbook()
+            wb.active.title = "Read me"
+            wb.create_sheet("Worklist (your turn)").append(["Country", "Institution", "Paste the right page address here"])
+            wb.save(book)
+            tc.write_web(out, book.with_suffix(".json").name, "Professors_2026-12-01_1200.json", datetime.now(), [
+                tc.web_person("Emil Engel", "https://ror.org/u3", ["I3"], "Universität Gamma", "high", "not in OpenAlex")])
+            lines = [f"10:05:00 Done: 1 new people, 0 confirmed titles -> {book}"]
+        elif args[:2] == ["professor_finder", "coverage"]:
+            rest = [a for a in args[2:]]
+            code = finder_cli.main(["coverage", "--config", str(workspace.prof_file), *rest])
+            text = (out / "run_log.txt").read_text(encoding="utf-8").splitlines()
+            lines = [line for line in text if " Done: Coverage: " in line][-1:]
+            return code, lines
+        elif args[:2] == ["professor_finder", "run"]:
+            lines = [f"09:00:00 Done: 4 professors -> {out / 'Professors_2026-12-01_1200.xlsx'}"]
+            if not (out / "Professors_2026-12-01_1200.xlsx").exists():
+                Workbook().save(out / "Professors_2026-12-01_1200.xlsx")
+        for line in lines:
+            log(line)
+        return (1 if args[0] in fail else 0), lines
+    return run
+
+
+def test_complete_the_list():
+    with TemporaryDirectory() as temp:
+        workspace, out, js, tc = complete_project(temp)
+        calls, log = [], []
+        assert workspace.search_categories() == ["university", "research institute", "hospital"]
+        assert workspace.save_search_categories(["hospital", "university"])
+        text = workspace.prof_file.read_text(encoding="utf-8")
+        assert read_yaml(workspace.prof_file)["coverage"] == {"search_categories": ["university", "hospital"]}
+        assert workspace.search_categories() == ["university", "hospital"]
+        assert not workspace.save_search_categories(["university", "hospital"])        # unchanged: not written
+        assert workspace.prof_file.read_text(encoding="utf-8") == text
+        with patch.object(Workspace, "_python", side_effect=fake_steps(workspace, out, tc, calls)):
+            built = workspace.build_institution_list(log.append)
+            assert calls[-1] == ["professor_finder.institution_db", "--countries", "DE,AT"]
+            assert built["share"] == 0.004 and built["workbook"].name.startswith("Institutions_Europe") and not built["stopped"]
+            first = workspace.update_coverage(log.append)
+            assert first["path"] == js.with_suffix(".xlsx") and first["summary"]["coverage"]["university"] == (5, 1)
+            assert coverage_text(first["summary"]["coverage"]) == ("1 of 5 universities and 1 of 2 institutes and "
+                                                                    "hospitals reached the target.")
+            # every kind ticked: the website step chooses the institutions itself
+            web = workspace.search_websites(["university", "research institute", "hospital"], log.append)
+            assert calls[-1] == ["professor_finder.web_find"] and web["workbook"].name.startswith("Web_complement_")
+            # only some kinds: the institutions below target of those kinds, at most institutions_per_country each
+            assert workspace.below_target(["hospital"]) == ["https://ror.org/h1"]
+            # one per country (institutions_per_country: 1), the most field works first: Wien (AT), Beta (DE)
+            assert workspace.below_target(["university"]) == ["https://ror.org/a1", "https://ror.org/u2"], \
+                workspace.below_target(["university"])
+            workspace.search_websites(["hospital"], log.append)
+            assert calls[-1][:3] == ["professor_finder.web_find", "--institutions", "https://ror.org/h1"], calls[-1]
+            with patch("scraper_app.workspace.MAX_ARGUMENT_CHARS", 20):
+                workspace.search_websites(["university", "hospital"], log.append)
+            parts = [c for c in calls if "--tag" in c]
+            assert len(parts) >= 2 and parts[0][-2:] == ["--tag", "part1"], calls[-3:]
+            # the worklist opens on its own sheet, with one tab selected
+            path = workspace.open_worklist()
+            book = load_workbook(path)
+            assert book.active.title == "Worklist (your turn)"
+            assert [ws.sheet_view.tabSelected for ws in book.worksheets] == [False, True]
+            book.close()
+            workspace.read_worklist(log.append)
+            assert calls[-1] == ["professor_finder.web_find", "--from-worklist"]
+            if workspace.saved_pages_supported():
+                workspace.read_saved_pages([Path(temp) / "a.html", Path(temp) / "b.mhtml"], "Universität Gamma", log.append)
+                assert calls[-2:] == [["professor_finder.web_find", "--from-saved", str(Path(temp) / "a.html"),
+                                       "--institution", "Universität Gamma"],
+                                      ["professor_finder.web_find", "--from-saved", str(Path(temp) / "b.mhtml"),
+                                       "--institution", "Universität Gamma"]]
+            after = workspace.update_coverage(log.append)
+            book = load_workbook(after["path"], read_only=True)
+            assert "Emil Engel" in [r[3] for r in book["Website only"].iter_rows(values_only=True)]
+            book.close()
+            # Do everything (the field is saved already, so it is not built again)
+            calls.clear()
+            notes = []
+            done = workspace.do_everything(None, "", "auto", ["university", "research institute", "hospital"], log.append,
+                                           notes.append)
+            assert [c[0] if c[0] != "professor_finder" else " ".join(c[:2]) for c in calls] == [
+                "professor_finder run", "professor_finder.institution_db", "professor_finder.web_find",
+                "professor_finder coverage"], calls
+            assert done["steps"] == ["professors", "institutions", "websites", "coverage"] and done["worklist"].exists()
+            assert notes[0] == "Step 2 of 5: finding professors…" and done["coverage"]["summary"]["coverage"]
+        # a step that fails stops the chain and says which steps are done
+        with patch.object(Workspace, "_python", side_effect=fake_steps(workspace, out, tc, calls,
+                                                                         fail=("professor_finder.web_find",))):
+            try:
+                workspace.do_everything(None, "", "auto", ["university"], log.append, QUIET)
+                raise AssertionError("a failed step must stop")
+            except ValueError as exc:
+                assert "Stopped before 'Search institution websites'" in str(exc) and "Build institution list" in str(exc)
+        # no finder output yet: the website search says what to do first
+        empty = Path(temp) / "empty"
+        empty.mkdir()
+        data = read_yaml(workspace.prof_file)
+        write_yaml(workspace.prof_file, {**data, "output_dir": str(empty)})
+        try:
+            workspace.search_websites(["university"], QUIET)
+            raise AssertionError("no finder output")
+        except ValueError as exc:
+            assert "Find professors first" in str(exc)
+        assert workspace.open_worklist() is None
+        try:
+            workspace.search_websites([], QUIET)
+            raise AssertionError("nothing ticked")
+        except ValueError as exc:
+            assert "Tick at least one" in str(exc)
+        assert "sample-local-key" in workspace._keys()
+
+
 def test_window():
     """The window, built offline on a field from the fixtures (only where Tk and a display exist)."""
     try:
@@ -577,6 +717,38 @@ def test_window():
             assert "24%" in app.usage_var.get() and startfile.called
             assert "Searching Germany (1 of 40 countries)" in app_module.progress_text(
                 "10:00:00 [1/40] Germany: 3,000 authors", True)
+            # step 3, Complete the list
+            assert all(var.get() for var in app.category_vars.values()) and app.chosen_categories() == [
+                "university", "research institute", "hospital"]
+            assert hasattr(app, "serper") and app.serper.get() == ""         # under "Advanced, optional"
+            cover = {"university": (40, 12), "research institute": (20, 3), "hospital": (10, 2)}
+            app.step_done({"coverage_update": {"path": Path(temp) / "Professors_x.xlsx",
+                                               "summary": {**summary, "coverage": cover}}}, "Website search done.")
+            assert app.status.get() == ("Website search done. 12 of 40 universities and 5 of 30 institutes and hospitals "
+                                        "reached the target.")
+            assert app.coverage_var.get().startswith("12 of 40 universities")
+            app.category_vars["hospital"].set(False)
+            assert app.chosen_categories() == ["university", "research institute"]
+            app.category_vars["hospital"].set(True)
+            worklist = Path(temp) / "Web_complement_x.xlsx"
+            worklist.touch()
+            with patch.object(workspace, "do_everything", return_value={
+                    "steps": ["professors", "institutions", "websites", "coverage"], "worklist": worklist,
+                    "coverage": {"path": Path(temp) / "Professors_x.xlsx", "summary": {**summary, "coverage": cover}},
+                    "usage": {"cost": 0.3, "allowance": 1.0, "share": 0.3, "when": "", "stopped": False}}) as everything:
+                app.do_everything()
+                for _ in range(200):
+                    root.update()
+                    if not app.busy:
+                        break
+                    time.sleep(0.02)
+            assert everything.called and everything.call_args.args[0] is None        # the saved field is not rebuilt
+            assert everything.call_args.args[3] == ["university", "research institute", "hospital"]
+            assert app.status.get().startswith("All steps done. 12 of 40 universities") and "worklist is open" in app.status.get()
+            assert startfile.call_args.args[0] == str(worklist) and "30%" in app.usage_var.get()
+            with patch.object(workspace, "open_worklist", return_value=None):
+                app.open_worklist()
+            assert box.showinfo.called
             app.show("PhD positions")
             root.update()
             assert "translated terms" in app.position_translations.get()
@@ -598,5 +770,6 @@ if __name__ == "__main__":
     test_translations()
     test_institution_search()
     test_usage_and_results()
+    test_complete_the_list()
     test_window()
     print("Desktop app: settings, field building, translations, results and the allowance passed.")

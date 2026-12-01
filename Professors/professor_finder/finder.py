@@ -36,7 +36,7 @@ import json
 import math
 import sqlite3
 from collections import defaultdict
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, fields, asdict
 from datetime import date
 from pathlib import Path
 
@@ -128,6 +128,11 @@ class Professor:
     details_read: bool = False
     score_parts: dict = field(default_factory=dict)
     list_band: str = ""             # "" = main list; "More candidates" = the next band (own sheet)
+    # from the website step (coverage.py merges Web_complement_*.json into the workbook)
+    web_title: str = ""             # the title on the institution's own page, e.g. "Professor (Prof. Dr.)"
+    web_evidence: str = ""          # that page
+    web_confidence: str = ""        # high, medium or low
+    scored: bool = True             # False: found on a website, no Supervisor score (not on the finder's lists)
 
 
 def score_order(p: Professor) -> tuple:
@@ -171,7 +176,9 @@ class Finder:
         self.weight = {t: float(w) for t, w in (cfg.get("topic_weight") or {}).items() if t in self.topic_set}
         self.weighted = bool(self.weight)
         self.batches = topic_batches(self.topic_ids, self.weight or None, OpenAlex.TOPIC_CHUNK)
-        self.fit_compiled = compile_fit(cfg.get("fit_terms") or {})
+        rel = cfg.get("fit_related_weight", scoring.RELATED_FIT_WEIGHT)
+        self.fit_compiled = compile_fit(cfg.get("fit_terms") or {}, cfg.get("field_profile"),
+                                        None if rel is None else float(rel))
         self.score_cfg = scoring.score_settings(cfg)
         self._init_score_weights(cfg.get("topic_tier") or {})
         self.targets = {k: float(cfg.get(k) or 0) for k in ("min_field_works", "min_field_share", "min_h_index")}
@@ -1121,3 +1128,12 @@ def is_known(p: Professor, known: dict) -> bool:
 
 def to_dicts(people: list[Professor]) -> list[dict]:
     return [asdict(p) for p in people]
+
+
+PROFESSOR_FIELDS = {f.name for f in fields(Professor)}
+
+
+def from_dict(row: dict) -> Professor:
+    """A Professor from a row of the finder's JSON (keys it does not know are left out)."""
+    base = {"openalex_id": "", "name": "", "group": "", "country_code": ""}
+    return Professor(**{**base, **{k: v for k, v in row.items() if k in PROFESSOR_FIELDS and v is not None}})

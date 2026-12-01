@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -11,6 +11,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from . import countries as country_names
+from .coverage import person_key
 from .finder import RECENT_PLACEMENT, REGION_ORDER, order_people
 
 HEADER_FILL = PatternFill("solid", fgColor="1F3864")
@@ -33,6 +34,9 @@ COLUMNS = [
     ("Rank source", 18, "rank_source"),
     ("Role title (ORCID)", 30, "role_title"),
     ("Department (ORCID)", 30, "department"),
+    ("Title on the institution's website", 26, "web_title"),
+    ("Website evidence", 10, "web_evidence"),
+    ("Website confidence", 10, "web_confidence"),
     ("LinkedIn", 11, "linkedin"),
     ("LinkedIn source", 22, "linkedin_source"),
     ("LinkedIn via Google", 12, "google_linkedin"),
@@ -84,18 +88,26 @@ def _paper_text(p: dict) -> str:
     return f"{p['title']} ({', '.join(b for b in bits if b)})"
 
 
-def _people_sheet(ws, people: list, from_year):
+def _people_sheet(ws, people: list, from_year, keep: dict | None = None):
+    keep = keep or {}
     headers = [h.format(from_year=from_year) for h, _, _ in COLUMNS]
     _header(ws, headers, [w for _, w, _ in COLUMNS])
     status_dv = DataValidation(type="list", formula1='"To read,Interesting,Contacted,Replied,Not relevant"',
                                allow_blank=True)
     ws.add_data_validation(status_dv)
     for r, p in enumerate(people, 2):
+        mine = keep.get(person_key(p.openalex_id, p.name, p.institution), ("", ""))
         for c, (_, _, key) in enumerate(COLUMNS, 1):
             cell = ws.cell(row=r, column=c)
             cell.alignment = TOP
             if key == "name":
-                _link(cell, f"https://openalex.org/{p.openalex_id}", p.name)
+                _link(cell, f"https://openalex.org/{p.openalex_id}" if p.openalex_id else "", p.name)
+                if not p.openalex_id:
+                    cell.value = p.name
+            elif key == "supervisor_score":
+                cell.value = p.supervisor_score if getattr(p, "scored", True) else ""
+            elif key == "web_evidence":
+                _link(cell, getattr(p, "web_evidence", ""), "Page")
             elif key == "linkedin":
                 if p.linkedin_url:
                     _link(cell, p.linkedin_url, "Profile")
@@ -118,8 +130,10 @@ def _people_sheet(ws, people: list, from_year):
                 _link(cell, p.scholar_url, "Profile" if p.scholar_source == "Wikidata" else "Search")
             elif key == "website":
                 _link(cell, p.website, "Website")
-            elif key in ("status", "notes"):
-                cell.value = ""
+            elif key == "status":
+                cell.value = mine[0] or ""
+            elif key == "notes":
+                cell.value = mine[1] or ""
             else:
                 v = getattr(p, key, "")
                 cell.value = v if v is not None else ""
@@ -148,8 +162,44 @@ def write_below(rows: list[dict], path: Path) -> Path:
     return path
 
 
+def read_user_columns(path: Path) -> dict:
+    """What the user typed in "My status" and "Notes" of a workbook (people sheets and "Website only"), by
+    person, so that a rebuilt workbook keeps it."""
+    from openpyxl import load_workbook
+    out: dict = {}
+    try:
+        book = load_workbook(path, read_only=True, data_only=True)
+    except Exception:
+        return out
+    try:
+        for title in ("Professors", "More candidates", "Website only"):
+            if title not in book.sheetnames:
+                continue
+            rows = book[title].iter_rows(values_only=True)
+            head = [str(h or "").strip() for h in next(rows, ())]
+            if "My status" not in head:
+                continue
+            col = {h: i for i, h in enumerate(head)}
+
+            def get(row, name):
+                i = col.get(name)
+                return row[i] if i is not None and i < len(row) and row[i] is not None else ""
+            for row in rows:
+                status, note = get(row, "My status"), get(row, "Notes")
+                if status or note:
+                    out[person_key(get(row, "OpenAlex ID"), get(row, "Name"), get(row, "Institution"))] = (status, note)
+    except Exception:
+        pass
+    finally:
+        book.close()
+    return out
+
+
 def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
-          country_stats: dict | None = None, estimate: dict | None = None, more: list | None = None) -> Path:
+          country_stats: dict | None = None, estimate: dict | None = None, more: list | None = None,
+          coverage=None, keep: dict | None = None) -> Path:
+    """The workbook. coverage: a coverage.Result (website results merged into people and more, and the coverage
+    sheets); keep: "My status" and "Notes" by person from an earlier version of this workbook."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
@@ -159,21 +209,31 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
     people = order_people(people)
     more = order_people(more or [])
     country_stats = country_stats or {}
-    _people_sheet(ws, people, from_year)
+    _people_sheet(ws, people, from_year, keep)
     # the next band: same columns; details (papers, ORCID) were read only for the best-scored
-    _people_sheet(wb.create_sheet("More candidates"), more, from_year)
+    _people_sheet(wb.create_sheet("More candidates"), more, from_year, keep)
+    if coverage is not None:
+        from . import coverage as coverage_mod
+        coverage_mod.write_sheets(wb, coverage, keep, _header, _link)
 
     # By country
     wc = wb.create_sheet("By country")
-    _header(wc, ["Country", "Region", "Professors", "Verified LinkedIn", "Top institutions (count)",
-                 "Passed the floors", "Shown (after the cap)", "Cap per country", "Journals used",
-                 "Author lists read in full", "Found by (people who passed)", "More candidates", "Below the line"],
-            [18, 14, 11, 11, 90, 11, 11, 10, 22, 11, 40, 11, 11])
+    by_heads = ["Country", "Region", "Professors", "Verified LinkedIn", "Top institutions (count)",
+                "Passed the floors", "Shown (after the cap)", "Cap per country", "Journals used",
+                "Author lists read in full", "Found by (people who passed)", "More candidates", "Below the line"]
+    by_widths = [18, 14, 11, 11, 90, 11, 11, 10, 22, 11, 40, 11, 11]
+    if coverage is not None:
+        by_heads += ["Added from websites", "Website only"]
+        by_widths += [11, 10]
+    _header(wc, by_heads, by_widths)
+    more_by = Counter(p.country_code for p in more)
+    added_by = Counter(p.country_code for p in list(people) + list(more) if getattr(p, "found_by", "") == "website")
+    web_only_by = Counter(str(w.get("country_code") or "").upper() for w in (coverage.web_only if coverage else []))
     by_country = defaultdict(list)
     for p in people:
         by_country[(p.region, p.country, p.country_code)].append(p)
     listed = {k[2] for k in by_country}
-    for cc in country_stats:
+    for cc in list(country_stats) + [c for c in more_by if c not in country_stats]:
         if cc not in listed:
             by_country[(country_names.region(cc), country_names.name(cc), cc)] = []
     rows = sorted(by_country.items(), key=lambda kv: (REGION_ORDER.index(kv[0][0])
@@ -192,10 +252,12 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
                 ("no cap" if cap == 0 else cap) if cap is not None else "", journals,
                 ("yes" if st.get("complete") else "no") if "complete" in st else "",
                 "; ".join(f"{k} {v}" for k, v in (st.get("found_by") or {}).items()),
-                st.get("more", ""), st.get("below_line", "")]
+                more_by.get(cc, 0), st.get("below_line", "")]
+        if coverage is not None:
+            vals += [added_by.get(cc, 0), web_only_by.get(cc, 0)]
         for c, v in enumerate(vals, 1):
             wc.cell(row=r, column=c, value=v).alignment = TOP
-    wc.auto_filter.ref = f"A1:M{max(2, len(rows) + 1)}"
+    wc.auto_filter.ref = f"A1:{get_column_letter(len(by_heads))}{max(2, len(rows) + 1)}"
 
     # Institutions
     wi = wb.create_sheet("Institutions")
@@ -264,7 +326,9 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
         "LinkedIn: 'Profile' is a verified profile URL (from ORCID, Wikidata or a checked web-search match; see "
         "'LinkedIn source'). 'Search' opens a LinkedIn people search for the name and institution; sign in to "
         "LinkedIn first. 'LinkedIn via Google' runs the same search on Google, which often finds the profile directly.",
-        "Fit to my profile: keyword hits of your 'fit_terms' in the person's field-paper titles, scaled 0-100.",
+        "Fit to my profile: keyword hits of your 'fit_terms' in the person's field-paper titles, scaled 0-100. "
+        f"Terms that field expansion took from OpenAlex keyword lists count {cfg.get('fit_related_weight', 1)}; "
+        "your own keywords keep the weight of their theme.",
         "Key recent field paper: the most cited field paper in the window. Latest field paper: the newest one. "
         "Both, and the exact field-paper count, are read for each country's best-scored people; for the others "
         "the count comes from the country lists (or is estimated from the profile, see 'Why listed').",
@@ -283,12 +347,19 @@ def write(people: list, cfg: dict, path: Path, stats: dict, notes: list[str],
         + (f" (estimated before the run: up to ${est['total']:.2f} before cached answers)"
            if est.get("total") is not None else ""),
     ] + ([""] + ["Note: " + n for n in notes] if notes else [])
+    if coverage is not None:
+        from . import coverage as coverage_mod
+        lines += coverage_mod.readme_lines(coverage)
     for r, line in enumerate(lines, 1):
         cell = wr.cell(row=r, column=1, value=line)
         cell.alignment = Alignment(wrap_text=True)
-        if line in ("How to read the columns", "Run statistics") or r == 1:
+        if line in ("How to read the columns", "Run statistics") or r == 1 or line.startswith("Coverage of your field ("):
             cell.font = Font(bold=True)
 
     wb.active = wb.sheetnames.index("Professors")
-    wb.save(path)
+    try:
+        wb.save(path)
+    except PermissionError:            # open in Excel (Windows locks it): write next to it instead
+        path = path.with_name(f"{path.stem}_updated_{datetime.now():%H%M%S}.xlsx")
+        wb.save(path)
     return path

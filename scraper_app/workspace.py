@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import os
+from collections import Counter
 import re
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ for directory in ("Professors", "Positions websites"):
         sys.path.insert(0, str(ROOT / directory))
 
 from professor_finder import config  # noqa: E402
+from professor_finder import coverage  # noqa: E402
 from professor_finder import field_expand as fe  # noqa: E402
 from professor_finder.http import BudgetExhausted, Http  # noqa: E402
 from professor_finder.linkedin import fold  # noqa: E402
@@ -31,6 +33,13 @@ COST_RX = re.compile(r"OpenAlex cost \$(\d+(?:\.\d+)?)(?:, budget left \$(-?\d+(
 DONE_RX = re.compile(r"Done: .*? -> (.+\.xlsx)\s*$", re.M)
 ESTIMATE_RX = re.compile(r"Estimated OpenAlex cost of this run: up to about \$(\d+(?:\.\d+)?)")
 RUN_MARK = "--- professor_finder run ---"
+DONE_LINE_RX = re.compile(r"^\d\d:\d\d:\d\d Done: .*? -> (.+\.xlsx)\s*$")
+DB_COST_RX = re.compile(r"cost \$(\d+(?:\.\d+)?) = (\d+(?:\.\d+)?)% of the free daily allowance")
+DB_WORKBOOK_RX = re.compile(r"Workbook ready: (.+\.xlsx)\s*$")
+WORKLIST_SHEET = "Worklist (your turn)"
+CATEGORY_OF_SHEET = {"University": "university", "University of applied sciences": "university",
+                     "Research institute": "research institute", "Hospital": "hospital"}
+MAX_ARGUMENT_CHARS = 24000          # Windows allows about 32,000 characters in one command line
 
 
 def terms(text):
@@ -273,12 +282,36 @@ def results_summary(path):
                 continue
             found.append((str(row[col["Country"]]), _count(row[col["Professors"]]),
                           _count(row[col["More candidates"]]) if "More candidates" in col else 0))
+        cover = _coverage_rows(book)
     except Exception:
         return None
     finally:
         book.close()
     return {"workbook": Path(path).name, "path": str(path), "countries": found,
-            "main": sum(r[1] for r in found), "more": sum(r[2] for r in found)}
+            "main": sum(r[1] for r in found), "more": sum(r[2] for r in found), "coverage": cover}
+
+
+def _coverage_rows(book):
+    """The 'All countries' row of a workbook's Coverage sheet: (in the field, at target) per category."""
+    if coverage.SUMMARY_SHEET not in book.sheetnames:
+        return None
+    rows = book[coverage.SUMMARY_SHEET].iter_rows(values_only=True)
+    header = [str(h or "").strip() for h in next(rows, ())]
+    for row in rows:
+        if row and row[0] == "All countries":
+            row = list(row) + [None] * len(header)
+            pick = lambda i: (_count(row[i]), _count(row[i + 1]))  # noqa: E731
+            return {"university": pick(1), "research institute": pick(4), "hospital": pick(7)}
+    return None
+
+
+def coverage_text(cover):
+    """'12 of 40 universities and 5 of 30 institutes and hospitals reached the target.'"""
+    if not cover:
+        return ""
+    uni, ri, ho = cover["university"], cover["research institute"], cover["hospital"]
+    return (f"{uni[1]:,} of {uni[0]:,} universities and {ri[1] + ho[1]:,} of {ri[0] + ho[0]:,} institutes and "
+            "hospitals reached the target.")
 
 
 def results_text(summary):
@@ -705,40 +738,300 @@ class Workspace:
             raise ValueError("OpenAlex could not complete the search. Check your connection and API key, then retry.")
         return {item["id"].rsplit("/", 1)[-1]: item["display_name"] for item in rows}
 
-    def run(self, action, log):
+    def run(self, action, log, config_file=None, extra=()):
+        """Run a professor search (quick or professors) or a PhD position command; returns the workbook it wrote.
+        config: another professors_config file (tests and HQ checks); extra: more command-line options."""
         if action in ("quick", "professors"):
             folder, args = self.professors, ["professor_finder", "run"]
             if action == "quick":
                 args.append("--quick")
-            keys = [self.load_professors().get("openalex_api_key"), os.getenv("OPENALEX_API_KEY")]
+            if config_file:
+                args += ["--config", str(config_file)]
+            args += list(extra)
+            keys = self._keys(config_file)
         elif action in ("positions", "registry"):
             folder, args = self.positions, ["position_scraper", "run" if action == "positions" else "registry"]
             keys = []
         else:
             raise ValueError(f"Unknown action: {action}")
+        status, lines = self._python(args, log, folder, keys)
+        result = None
+        for line in lines:
+            if re.match(r"\d\d:\d\d:\d\d (?:Done: |Registry -> )", line) and " -> " in line:
+                path = folder / line.split(" -> ", 1)[1]
+                if path.is_file() and path.suffix.lower() == ".xlsx":
+                    result = path
+        if status or not result:
+            raise ValueError("The search did not create a workbook. See the activity log for details.")
+        return result
+
+    def _keys(self, config_file=None):
+        """The OpenAlex key (and the search key) to hide in the activity log."""
+        try:
+            data = read_yaml(Path(config_file)) if config_file else self.load_professors()
+        except (OSError, ValueError, yaml.YAMLError):
+            data = {}
+        return [k for k in (data.get("openalex_api_key"), os.getenv("OPENALEX_API_KEY"),
+                            (data.get("search_api") or {}).get("api_key") if isinstance(data.get("search_api"), dict)
+                            else None) if k]
+
+    def _python(self, args, log, folder=None, keys=()):
+        """Run python -m <args> in folder (Professors by default); every line goes to log with keys hidden.
+        Returns (exit status, lines)."""
         executable = Path(sys.executable)
         if executable.name.lower() == "pythonw.exe":
             executable = executable.with_name("python.exe")
-        result = None
-        with subprocess.Popen([str(executable), "-X", "utf8", "-u", "-m", *args], cwd=folder,
+        lines = []
+        with subprocess.Popen([str(executable), "-X", "utf8", "-u", "-m", *args], cwd=folder or self.professors,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                               errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
             for line in process.stdout:
                 line = line.rstrip()
-                if re.match(r"\d\d:\d\d:\d\d (?:Done: |Registry -> )", line) and " -> " in line:
-                    path = folder / line.split(" -> ", 1)[1]
-                    if path.is_file() and path.suffix.lower() == ".xlsx":
-                        result = path
                 for key in keys:
                     if key:
                         line = line.replace(str(key), "[key hidden]")
+                lines.append(line)
                 log(line)
             status = process.wait()
-        if status or not result:
-            raise ValueError("The search did not create a workbook. See the activity log for details.")
-        return result
+        return status, lines
 
     def run_professors(self, action, log):
         """A professor run, then what the app shows afterwards: people per country and the allowance used."""
         path = self.run(action, log)
         return {"path": path, "summary": results_summary(path), "usage": self.last_run_usage()}
+
+    # ------------------------------------------------------------------ complete the list
+    def finder_settings(self, config_file=None):
+        """The professor finder's settings as it reads them (defaults filled in, folders resolved)."""
+        path = Path(config_file) if config_file else (self.prof_file if self.prof_file.is_file() else self.prof_example)
+        return config.load(path)
+
+    def _args(self, config_file):
+        return ["--config", str(config_file)] if config_file else []
+
+    def search_categories(self):
+        return coverage.settings(self.finder_settings())["search_categories"]
+
+    def save_search_categories(self, categories):
+        """Remember the tick boxes (coverage.search_categories); written only when they change."""
+        chosen = coverage.categories(categories)
+        if not self.prof_file.is_file() or chosen == self.search_categories():
+            return False
+        data = read_yaml(self.prof_file)
+        block = dict(data.get("coverage") or {}) if isinstance(data.get("coverage"), dict) else {}
+        block["search_categories"] = chosen
+        data["coverage"] = block
+        return update_yaml(self.prof_file, data)
+
+    def build_institution_list(self, log, config_file=None):
+        """The institution database for the chosen countries (build_institution_db.bat). Returns the share of the
+        free daily allowance it used, its workbook and whether OpenAlex stopped it."""
+        from professor_finder import institution_db
+        cfg = self.finder_settings(config_file)
+        raw = read_yaml(Path(config_file)) if config_file else self.load_professors()
+        known = set(institution_db.settings(cfg)["countries"])
+        chosen = [c for c in explicit_countries(raw) if c in known]
+        args = ["professor_finder.institution_db", *self._args(config_file)]
+        if chosen:
+            args += ["--countries", ",".join(chosen)]
+        status, lines = self._python(args, log, keys=self._keys(config_file))
+        text = "\n".join(lines)
+        cost = DB_COST_RX.search(text)
+        books = [DB_WORKBOOK_RX.search(line) for line in lines]
+        books = [m.group(1).strip() for m in books if m]
+        if status:
+            raise ValueError("The institution list was not built. See the activity log, then run it again.")
+        return {"share": float(cost.group(2)) / 100 if cost else None, "workbook": Path(books[-1]) if books else None,
+                "stopped": "Stopped at" in text or "OpenAlex stopped" in text, "countries": chosen}
+
+    def newest_professor_workbook(self, config_file=None):
+        out = Path(self.finder_settings(config_file)["output_dir"])
+        files = [p for p in out.glob("Professors_*.xlsx") if not p.name.startswith("~$")]
+        return max(files, key=lambda p: p.stat().st_mtime) if files else None
+
+    def below_target(self, categories, config_file=None):
+        """IDs of the institutions below target in the chosen categories, from the newest workbook's coverage
+        sheets, at most as many per country as the website step reads on its own (web_complement)."""
+        from openpyxl import load_workbook
+        path = self.newest_professor_workbook(config_file)
+        if path is None:
+            return None
+        web = self.finder_settings(config_file).get("web_complement") or {}
+        caps = {True: int(web.get("institutions_per_country", 40) or 0),
+                False: int(web.get("institutes_per_country", 40) or 0)}
+        wanted = set(coverage.categories(categories))
+        out, per = [], Counter()
+        book = load_workbook(path, read_only=True, data_only=True)
+        try:
+            sheets = [t for t in (coverage.UNI_SHEET, coverage.INST_SHEET) if t in book.sheetnames]
+            if not sheets:
+                return None
+            for title in sheets:
+                rows = book[title].iter_rows(values_only=True)
+                head = [str(h or "").strip() for h in next(rows, ())]
+                col = {h: i for i, h in enumerate(head)}
+                for row in rows:
+                    cat = CATEGORY_OF_SHEET.get(str(row[col["Category"]] or ""))
+                    if cat not in wanted or row[col["Status"]] == "reached" or not row[col["ID"]]:
+                        continue
+                    uni = cat == "university"
+                    group = (row[col["Country"]], uni)
+                    if caps[uni] and per[group] >= caps[uni]:
+                        continue
+                    per[group] += 1
+                    out.append(str(row[col["ID"]]))
+        finally:
+            book.close()
+        return out
+
+    def search_websites(self, categories, log, config_file=None):
+        """The website step (find_on_websites.bat, choice 1) for the institutions below target. With every kind of
+        institution ticked it chooses them itself; otherwise only those of the ticked kinds are read."""
+        cats = coverage.categories(categories)
+        if not cats:
+            raise ValueError("Tick at least one kind of institution: universities, research institutes or hospitals.")
+        cfg = self.finder_settings(config_file)
+        if coverage.newest_finder_output(Path(cfg["output_dir"])) is None:
+            raise ValueError("Find professors first: the website search completes the finder's list.")
+        base = ["professor_finder.web_find", *self._args(config_file)]
+        runs = [base]
+        if set(cats) != set(coverage.CATEGORIES):
+            ids = self.below_target(cats, config_file)
+            if ids is None:
+                self.update_coverage(log, config_file)
+                ids = self.below_target(cats, config_file) or []
+            if not ids:
+                log("Every institution of the ticked kinds reached its target, or none is below it: nothing to read.")
+                return {"workbook": None, "runs": 0}
+            parts, part = [], []
+            for i in ids:
+                if part and len("; ".join(part + [i])) > MAX_ARGUMENT_CHARS:
+                    parts.append(part)
+                    part = []
+                part.append(i)
+            parts.append(part)
+            runs = [base + ["--institutions", "; ".join(p)] + (["--tag", f"part{n}"] if len(parts) > 1 else [])
+                    for n, p in enumerate(parts, 1)]
+            log(f"Website search for {len(ids)} institutions below target ({', '.join(cats)})")
+        books = []
+        for args in runs:
+            status, lines = self._python(args, log, keys=self._keys(config_file))
+            done = [m.group(1).strip() for m in map(DONE_LINE_RX.match, lines) if m]
+            if status or not done:
+                raise ValueError("The website search did not finish. See the activity log; run it again to continue "
+                                 "(pages already read are kept for a week).")
+            books.append(Path(done[-1]))
+        return {"workbook": books[-1], "runs": len(books)}
+
+    def _web_step(self, args, log, config_file=None, what="The website step"):
+        status, lines = self._python(["professor_finder.web_find", *self._args(config_file), *args], log,
+                                     keys=self._keys(config_file))
+        done = [m.group(1).strip() for m in map(DONE_LINE_RX.match, lines) if m]
+        if status or not done:
+            raise ValueError(f"{what} did not finish. See the activity log.")
+        return {"workbook": Path(done[-1])}
+
+    def read_worklist(self, log, config_file=None):
+        """Read the pages pasted (and the files saved) in the newest worklist (find_on_websites.bat, choice 2)."""
+        if self.worklist_path(config_file) is None:
+            raise ValueError("No worklist yet: choose Search institution websites first.")
+        return self._web_step(["--from-worklist"], log, config_file, "Reading the pasted pages")
+
+    def saved_pages_supported(self):
+        """Whether this version of the website step reads pages saved in the browser (--from-saved)."""
+        import professor_finder
+        for folder in (self.professors / "professor_finder", Path(professor_finder.__file__).resolve().parent):
+            try:
+                return "--from-saved" in (folder / "web_find.py").read_text(encoding="utf-8")
+            except OSError:
+                continue
+        return False
+
+    def read_saved_pages(self, files, institution, log, config_file=None):
+        """Read web pages saved in the browser (Ctrl+S), one run per file; no request is made to any site."""
+        if not self.saved_pages_supported():
+            raise ValueError("This version of the website step cannot read saved pages.")
+        books = []
+        for f in files:
+            args = ["--from-saved", str(f)] + (["--institution", institution] if institution else [])
+            books.append(self._web_step(args, log, config_file, "Reading the saved page")["workbook"])
+        return {"workbook": books[-1] if books else None}
+
+    def update_coverage(self, log, config_file=None):
+        """Rebuild the newest professor workbook with the coverage sheets and every website result of the field."""
+        status, lines = self._python(["professor_finder", "coverage", *self._args(config_file)], log,
+                                     keys=self._keys(config_file))
+        done = [m.group(1).strip() for m in map(DONE_LINE_RX.match, lines) if m]
+        if status or not done:
+            raise ValueError("The coverage sheets could not be updated. See the activity log.")
+        path = Path(done[-1])
+        return {"path": path, "summary": results_summary(path)}
+
+    def worklist_path(self, config_file=None):
+        out = Path(self.finder_settings(config_file)["output_dir"])
+        files = [p for p in out.glob("Web_complement_*.xlsx") if not p.name.startswith("~$")]
+        return max(files, key=lambda p: p.stat().st_mtime) if files else None
+
+    def open_worklist(self, config_file=None):
+        """The newest worklist, set to open on its sheet 'Worklist (your turn)'."""
+        from openpyxl import load_workbook
+        path = self.worklist_path(config_file)
+        if path is None:
+            return None
+        try:
+            book = load_workbook(path)
+            if WORKLIST_SHEET in book.sheetnames and book.active.title != WORKLIST_SHEET:
+                for sheet in book.worksheets:          # one selected tab only, or Excel groups the sheets
+                    sheet.sheet_view.tabSelected = sheet.title == WORKLIST_SHEET
+                book.active = book.sheetnames.index(WORKLIST_SHEET)
+                book.save(path)
+            book.close()
+        except Exception:                               # open in Excel already: it opens where it was
+            pass
+        return path
+
+    def do_everything(self, keywords, key, journals, categories, log, note=print, config_file=None):
+        """Build my field (when keywords are given) -> find professors -> institution list -> institution websites
+        -> coverage sheets -> the worklist. Each step can also run alone; a step that stops at the daily allowance
+        keeps what it found, and the next steps go on with it."""
+        done = {"steps": []}
+
+        def step(n, title):
+            note(f"Step {n} of 5: {title}…")
+            log(f"=== Step {n} of 5: {title} ===")
+        try:
+            if keywords:
+                step(1, "building your field")
+                res = self.build_field(keywords, key, log)
+                if res.get("stopped") or not res.get("core"):
+                    raise ValueError("Your field could not be built from these keywords. " + field.build_summary(res))
+                topics = field.topics_from_result(res, field.saved_topics(self.load_professors()))
+                choice, _advice = field.journals_advice(res)
+                if choice and journals not in ("auto", choice):
+                    journals = choice
+                self.save_field(res, topics, field.translations_from_result(res), journals)
+                done["field"] = res
+                done["steps"].append("field")
+            step(2, "finding professors")
+            done["professors"] = self.run("professors", log, config_file)
+            done["usage"] = self.last_run_usage()
+            done["steps"].append("professors")
+            step(3, "building the institution list")
+            done["institutions"] = self.build_institution_list(log, config_file)
+            done["steps"].append("institutions")
+            step(4, "reading institution websites")
+            done["websites"] = self.search_websites(categories, log, config_file)
+            done["steps"].append("websites")
+            step(5, "updating the coverage sheets")
+            done["coverage"] = self.update_coverage(log, config_file)
+            done["steps"].append("coverage")
+        except ValueError as exc:
+            names = {"field": "Build my field", "professors": "Find professors", "institutions": "Build institution list",
+                     "websites": "Search institution websites", "coverage": "Update the coverage sheets"}
+            order = ["field", "professors", "institutions", "websites", "coverage"]
+            todo = [o for o in order if o not in done["steps"] and (o != "field" or keywords)]
+            raise ValueError(f"{exc} Stopped before '{names[todo[0]]}'" + (f"; done: {', '.join(names[d] for d in done['steps'])}"
+                                                                          if done["steps"] else "")
+                             + ". What is done is saved; run the rest with its own button.") from exc
+        done["worklist"] = self.open_worklist(config_file)
+        return done

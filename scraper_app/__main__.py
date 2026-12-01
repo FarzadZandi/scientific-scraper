@@ -8,14 +8,14 @@ import threading
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import yaml
 
 from . import field
-from .workspace import (Workspace, config, daily_allowance, estimate_text, explicit_countries, flattened_terms,
-                        has_automatic_countries, own_keywords, percent, results_summary, results_text, terms,
-                        translation_record, usage_text)
+from .workspace import (Workspace, config, coverage_text, daily_allowance, estimate_text, explicit_countries,
+                        flattened_terms, has_automatic_countries, own_keywords, percent, results_summary, results_text,
+                        terms, translation_record, usage_text)
 from professor_finder import countries
 
 
@@ -30,6 +30,8 @@ JOURNAL_LABELS = {"auto": "Automatic", "core": "Core journals only", "all": "All
 ALLOWANCE_LABELS = {"one_day": "Finish in one day", "full": "Full search (may continue tomorrow)"}
 KEY_HELP = ("The OpenAlex key is free and needs no payment card. The dollar figures in the activity log count a free "
             "daily allowance ($1 a day with the key), not a charge.")
+CATEGORY_LABELS = {"university": "Universities", "research institute": "Research institutes", "hospital": "Hospitals"}
+WEB_PROGRESS_RX = re.compile(r"\[(\d+)/(\d+)\] ([A-Z]{2}) (.+?):")
 
 
 def label(parent, value, size=11, color=TEXT, bold=False, bg=WHITE, **kwargs):
@@ -95,6 +97,11 @@ def progress_text(line, has_key):
     match = re.match(r"\[(\d+)/(\d+)\] ([^:]+):", body)
     if match:
         return f"Searching {match.group(3)} ({match.group(1)} of {match.group(2)} countries)…"
+    match = WEB_PROGRESS_RX.search(body)
+    if match and body.startswith(" "):
+        return f"Reading institution websites: {match.group(1)} of {match.group(2)} ({match.group(4)[:50]})…"
+    if body.startswith(("Counting field works", "Coverage: ", "Website results merged", "=== Step")):
+        return body.strip(" =")
     if body.startswith("Stopped:"):
         return "Stopped early: run the search again (tomorrow, if the allowance is used up) to continue."
     if "Reading " in body:
@@ -191,6 +198,10 @@ class App:
         self.found = {}
         self.discovery_terms = tk.StringVar()
         self.local_terms = tk.BooleanVar(value=True)
+        chosen = self.workspace.search_categories()
+        self.category_vars = {c: tk.BooleanVar(value=c in chosen) for c in CATEGORY_LABELS}
+        self.coverage_var = tk.StringVar(value="")
+        self.saved_supported = self.workspace.saved_pages_supported()
         self.auto_terms = ""
         self.prefill_positions(view["field_keywords"])
 
@@ -303,10 +314,12 @@ class App:
         self.translation_card(self.slot(page))
         self.settings_card(page)
         self.results_card(self.slot(page))
+        self.complete_card(page)
         self.advanced_card(page)
         self.institution_card(page)
         self.run_buttons("Professors", (("Save settings", self.save_prof), ("Quick run", lambda: self.start_run("quick")),
-                                        ("Find professors", lambda: self.start_run("professors"))))
+                                        ("Find professors", lambda: self.start_run("professors")),
+                                        ("Do everything", self.do_everything)))
         self.refresh_topics()
         self.refresh_translations()
         return page
@@ -416,6 +429,40 @@ class App:
         frame.pack(fill="x")
         button(box, "Open workbook", self.open_results).pack(anchor="w", pady=(8, 0))
 
+    def complete_card(self, page):
+        box = card(page)
+        box.pack(fill="x", pady=(0, 10))
+        label(box, "3  Complete the list", 13, TEXT, True).pack(anchor="w")
+        label(box, "OpenAlex misses some people: new hires, and PIs at institutes and hospitals who publish little in "
+                   "your topics. This step checks every university (target: 2 confirmed professors) and every research "
+                   "institute or hospital (target: 1 PI) that is active in your field, reads the websites of those "
+                   "below target, and gives you a worklist for the rest. It never uses a search engine.",
+              size=10, color=MUTED, wraplength=WRAP).pack(anchor="w", pady=(2, 6))
+        row = tk.Frame(box, bg=WHITE)
+        row.pack(fill="x")
+        label(row, "Search on websites:", size=10).pack(side="left", padx=(0, 10))
+        for category, text in CATEGORY_LABELS.items():
+            ttk.Checkbutton(row, text=text, variable=self.category_vars[category],
+                            style="White.TCheckbutton").pack(side="left", padx=(0, 14))
+        first = tk.Frame(box, bg=WHITE)
+        first.pack(fill="x", pady=(8, 0))
+        self.action(first, "Build institution list", self.build_institutions).pack(side="left")
+        self.action(first, "Search institution websites", self.search_websites).pack(side="left", padx=(8, 0))
+        second = tk.Frame(box, bg=WHITE)
+        second.pack(fill="x", pady=(6, 0))
+        button(second, "Open my worklist", self.open_worklist).pack(side="left")
+        self.action(second, "Read the pages I pasted", self.read_worklist).pack(side="left", padx=(8, 0))
+        if self.saved_supported:
+            self.action(second, "Read pages I saved", self.read_saved).pack(side="left", padx=(8, 0))
+        label(box, "", size=10, textvariable=self.coverage_var, wraplength=WRAP).pack(anchor="w", pady=(8, 0))
+        label(box, "Your worklist lists the institutions still below target, each with search links to open in your own "
+                   "browser. Paste the address of the right people page in the yellow column"
+                   + (" (or save the page with Ctrl+S)" if self.saved_supported else "")
+                   + ", save the file, then choose Read the pages I pasted. Do everything runs, in this order: Build my "
+                   "field, Find professors, Build institution list, Search institution websites, then opens your "
+                   "worklist. Each step can be run again on its own; a step that stops at the daily allowance keeps "
+                   "what it found.", size=9, color=MUTED, wraplength=WRAP).pack(anchor="w", pady=(4, 0))
+
     def advanced_card(self, page):
         section = Collapsible(page, "Advanced: choose topics by hand")
         section.frame.pack(fill="x", pady=(0, 10))
@@ -456,11 +503,15 @@ class App:
         self.registry_pages = tk.StringVar(value=str((self.workspace.load_professors().get("institution_search") or {})
                                                      .get("pages_per_country", 1)))
         entry(discovery, self.registry_pages).pack(fill="x")
-        field_title(discovery, "Serper API key (optional)", "Leave blank for clickable Google searches. A key runs up "
-                                                            "to 12 searches by default.")
-        self.serper = tk.StringVar()
-        entry(discovery, self.serper, show="•").pack(fill="x")
         self.action(discovery, "Search institutions", self.search_institutions).pack(anchor="w", pady=8)
+        optional = Collapsible(discovery, "Advanced, optional")
+        optional.frame.pack(fill="x", pady=(0, 4))
+        label(optional.body, "The tool never needs a paid key: without one, each institution gets clickable Google "
+                             "searches that you open yourself.", size=10, color=MUTED, wraplength=WRAP - 60).pack(anchor="w")
+        field_title(optional.body, "Serper API key", "Serper is a paid search service with free trial credits. With a "
+                                                     "key, up to 12 searches run automatically.")
+        self.serper = tk.StringVar()
+        entry(optional.body, self.serper, show="•").pack(fill="x")
 
     # ------------------------------------------------------------------ topics
     def section_text(self, section):
@@ -684,6 +735,8 @@ class App:
         self.results = summary
         tree = self.results_tree
         tree.delete(*tree.get_children(""))
+        cover = (summary or {}).get("coverage")
+        self.coverage_var.set(f"{coverage_text(cover)} ({summary['workbook']})" if cover else "")
         if not summary:
             self.results_box.pack_forget()
             return
@@ -985,6 +1038,162 @@ class App:
         self.start("Searching institutions…", lambda: self.workspace.search_institutions(
             cfg, picked, words, rows, local, name, key, self.masked_log(key)), complete)
 
+    # ------------------------------------------------------------------ complete the list
+    def chosen_categories(self):
+        return [c for c, var in self.category_vars.items() if var.get()]
+
+    def note(self, text):
+        """A status line from a step running in the background."""
+        self.messages.put(("status", text))
+
+    def with_coverage(self, work):
+        """A step, then the coverage sheets of the newest professor workbook rebuilt (when there is one)."""
+        def run():
+            result = dict(work() or {})
+            try:
+                result["coverage_update"] = self.workspace.update_coverage(self.log)
+            except ValueError as exc:
+                result["coverage_note"] = str(exc)
+            return result
+        return run
+
+    def step_done(self, result, message):
+        update = result.get("coverage_update") or {}
+        if update.get("path"):
+            self.workbooks["Professors"] = update["path"]
+            self.update_open()
+        if update.get("summary"):
+            self.show_results(update["summary"])
+        text = coverage_text((update.get("summary") or {}).get("coverage"))
+        self.status.set(message + (f" {text}" if text else ""))
+
+    def countries_ready(self):
+        if self.picked_countries or self.auto_countries:
+            return True
+        messagebox.showinfo("Choose countries", "Choose the countries to search first (step 2).", parent=self.root)
+        return False
+
+    def build_institutions(self):
+        if self.busy or not self.countries_ready() or not self.save_prof():
+            return
+        self.clear_log()
+        self.start("Building the institution list…", self.with_coverage(
+            lambda: self.workspace.build_institution_list(self.log)), self.institutions_built)
+
+    def institutions_built(self, result):
+        share = result.get("share")
+        message = "Institution list built" + (f": it used {percent(share)} of a day's free allowance."
+                                              if share is not None else ".")
+        if result.get("stopped"):
+            message += " OpenAlex stopped it at the daily allowance: build it again tomorrow to finish."
+        self.step_done(result, message)
+
+    def remember_categories(self, chosen):
+        try:
+            self.workspace.save_search_categories(chosen)
+        except (OSError, ValueError, yaml.YAMLError):
+            pass
+
+    def search_websites(self):
+        if self.busy:
+            return
+        chosen = self.chosen_categories()
+        if not chosen:
+            messagebox.showinfo("Choose what to search", "Tick universities, research institutes or hospitals.",
+                                parent=self.root)
+            return
+        self.remember_categories(chosen)
+        self.clear_log()
+        self.start("Reading institution websites…", self.with_coverage(
+            lambda: self.workspace.search_websites(chosen, self.log)), self.websites_done)
+
+    def websites_done(self, result):
+        book = result.get("workbook")
+        self.step_done(result, f"Website search done ({Path(book).name}). Open my worklist shows what is left."
+                       if book else "No institution of the ticked kinds is below target.")
+
+    def open_worklist(self):
+        path = self.workspace.open_worklist()
+        if path is None:
+            messagebox.showinfo("No worklist yet", "Choose Search institution websites first: it writes your worklist.",
+                                parent=self.root)
+            return
+        self.open_path(path)
+        self.status.set(f"Worklist open ({path.name}): paste the people pages in the yellow column, save the file, "
+                        "then choose Read the pages I pasted.")
+
+    def read_worklist(self):
+        if self.busy:
+            return
+        self.clear_log()
+        self.start("Reading the pages you pasted…", self.with_coverage(lambda: self.workspace.read_worklist(self.log)),
+                   lambda result: self.step_done(result, "The pages you pasted were read."))
+
+    def read_saved(self):
+        if self.busy:
+            return
+        files = filedialog.askopenfilenames(parent=self.root, title="Choose the web pages you saved (Ctrl+S in your browser)",
+                                            filetypes=[("Saved web pages", "*.html *.htm *.mhtml *.mht"),
+                                                       ("All files", "*.*")])
+        if not files:
+            return
+        institution = simpledialog.askstring(
+            "Which institution?", "The institution these pages belong to (name, ROR or OpenAlex ID).\nLeave it "
+                                  "empty to take it from the pages' web address.", parent=self.root)
+        if institution is None:
+            return
+        self.clear_log()
+        self.start("Reading the pages you saved…", self.with_coverage(
+            lambda: self.workspace.read_saved_pages(list(files), institution.strip(), self.log)),
+            lambda result: self.step_done(result, "The pages you saved were read."))
+
+    def do_everything(self):
+        """Build my field -> Find professors -> Build institution list -> Search institution websites -> worklist."""
+        if self.busy:
+            return
+        words = terms(self.field_keywords.get())
+        has_field = any(t.use for t in self.topics)
+        if not words and not has_field:
+            messagebox.showinfo("Describe your field first", "Type a few keywords under Describe your field.",
+                                parent=self.root)
+            return
+        if not self.countries_ready():
+            return
+        chosen = self.chosen_categories()
+        if not chosen:
+            messagebox.showinfo("Choose what to search", "Tick universities, research institutes or hospitals.",
+                                parent=self.root)
+            return
+        saved = self.workspace.professor_view(self.workspace.load_professors())["field_keywords"]
+        build = self.pending is None and bool(words) and (
+            not has_field or [w.lower() for w in words] != [str(k).lower() for k in saved])
+        if not self.save_prof():
+            return
+        self.remember_categories(chosen)
+        key, journals = self.key.get().strip(), self.journal_value()
+        self.clear_log()
+        self.start("Doing everything…", lambda: self.workspace.do_everything(
+            words if build else None, key, journals, chosen, self.masked_log(key), self.note), self.everything_done)
+
+    def everything_done(self, result):
+        if result.get("field"):
+            self.reload_professors()
+        update = result.get("coverage") or {}
+        if update.get("path"):
+            self.workbooks["Professors"] = update["path"]
+            self.update_open()
+        if update.get("summary"):
+            self.show_results(update["summary"])
+        if result.get("usage"):
+            self.usage = result["usage"]
+            self.usage_var.set(usage_text(self.usage))
+        text = coverage_text((update.get("summary") or {}).get("coverage"))
+        worklist = result.get("worklist")
+        if worklist:
+            self.open_path(worklist)
+        self.status.set("All steps done. " + (f"{text} " if text else "")
+                        + ("Your worklist is open: it lists what is left for you." if worklist else ""))
+
     def clear_log(self):
         self.logs.clear()
         if self.activity_window is not None and self.activity_window.winfo_exists():
@@ -1028,6 +1237,10 @@ class App:
                 continue
             if kind == "summary":
                 self.show_results(value)
+                continue
+            if kind == "status":
+                if self.busy:
+                    self.status.set(value)
                 continue
             self.busy = False
             self.progress.stop()

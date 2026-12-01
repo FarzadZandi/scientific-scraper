@@ -23,10 +23,25 @@ Two Windows tools for finding researchers and PhD positions in the field you cho
 6. Choose **Quick run** to test the first three countries, or **Find professors**. When the run finishes,
    the app shows how many people each country has on the main list and on "More candidates", and opens
    the workbook.
-7. In **PhD positions**, enter your field name and keywords (the app fills them from your field when they
+7. Under **Complete the list**, finish the list institution by institution. Every university active in your field
+   should have at least 2 confirmed professors, every research institute or hospital at least 1 PI. Tick what to
+   search (universities, research institutes, hospitals), then:
+   - **Build institution list**: every university, institute and hospital of your countries, with its papers in
+     your topics. The app shows how much of the day's free allowance it used.
+   - **Search institution websites**: reads the websites of the institutions still below target (never a search
+     engine) and adds the professors and PIs it finds.
+   - **Open my worklist**: the institutions still below target, each with search links you open in your own
+     browser. Paste the address of the right people page in the yellow column (or save the page with Ctrl+S),
+     save the file, then choose **Read the pages I pasted** (or **Read pages I saved**).
+   After each of these the workbook is updated and the app shows "X of Y universities and X of Y institutes and
+   hospitals reached the target".
+8. **Do everything** runs it all in this order: Build my field (when your keywords changed), Find professors, Build
+   institution list, Search institution websites, then opens your worklist. Each step can be run again on its own.
+   A step that stops at the daily allowance keeps what it found; run it again the next day.
+9. In **PhD positions**, enter your field name and keywords (the app fills them from your field when they
    are empty), then choose **Find PhD positions**. The reviewed translations of your field keywords are
    matched too, unless you untick that box.
-8. Use **Activity log** to follow a run and **Open workbook** to open the latest result.
+10. Use **Activity log** to follow a run and **Open workbook** to open the latest result.
 
 **Advanced: choose topics by hand** still searches OpenAlex topics by name; topics added there count fully.
 The app saves only the settings you change, so the comments in the YAML files stay. The example YAML files
@@ -48,6 +63,29 @@ clickable LinkedIn, ORCID, Google Scholar and website links.
 
 Output: `Professors\output\Professors_<date>.xlsx`. The sheet "Read me" explains every column.
 
+**Coverage and the website step in the workbook.** Each workbook also has:
+- **Universities** and **Research institutes & hospitals** (Excel allows 31 characters in a sheet name): one row
+  per institution active in your field, with its category, network, city and website, its papers in your topics
+  (from the institution database), the people on the main list and on "More candidates", how many of them are
+  confirmed, the target (2 per university, 1 per institute or hospital), the status (reached, below target, nobody
+  found), the names, and the next step. Active means at least 3 papers in your topics there
+  (`coverage: min_field_works`), someone there on the main list, or a confirmed professor or PI found there.
+  Confirmed means a rank stated in ORCID (professor, associate or assistant professor) or a title on the
+  institution's own website. Most papers first, per country.
+- **Coverage**: per country, how many universities, institutes and hospitals are active in your field and how many
+  reached the target.
+- **Website only**: professors and PIs found only on websites (not in OpenAlex), with the page they are on.
+
+When the website step (`find_on_websites.bat` or the app) has run for the same field, its results are merged:
+people already listed get the title from their institution's page ("Title on the institution's website", with the
+page in "Website evidence") and 5 extra points (`coverage: web_title_bonus`); someone on "More candidates" whose new
+score reaches the main list moves up; people OpenAlex knows but the finder did not list are added with "Found by:
+website"; the others go to "Website only". All of them count toward the targets. Every website result of the same
+field is used, and for each institution the newest reading counts, so nothing is lost when a website run stops early.
+The finder's own `.json` list is never changed. To update a workbook after a website run without searching again,
+the app does it for you; on the command line: `python -m professor_finder coverage`. What you typed in "My status"
+and "Notes" stays. If the workbook is open in Excel, the update goes to a copy named `..._updated_<time>.xlsx`.
+
 How it works: the tool collects wide, then scores and ranks.
 - **Collect.** For each country OpenAlex lists every author of recent papers in your topics with an
   author there (with a free key every page is read; without one only the 200 most active authors per
@@ -59,8 +97,9 @@ How it works: the tool collects wide, then scores and ranks.
   there with the note "Institution from recent papers".
 - **Score.** The Supervisor score (0-100) is mostly the share of the person's main topics in the field,
   then rank evidence (ORCID role title, else an estimate; universities of applied sciences count less),
-  field papers, fit to your keywords, h-index and recent papers. With expanded topics from
-  `expand_field.bat` every topic finds people, but core topics carry the score: adjacent and subfield
+  field papers, fit to your keywords, h-index and recent papers. In the fit, terms that field expansion took
+  from OpenAlex keyword lists count 1 (`fit_related_weight`); your own keywords keep the weight of their theme
+  (2). With expanded topics from `expand_field.bat` every topic finds people, but core topics carry the score: adjacent and subfield
   topics count little, and less again for people without a single core-topic paper. A first paper 45 or
   more years ago gives the estimate "Likely emeritus". "Why listed" shows the numbers. Each country's
   list is sorted by this score.
@@ -146,7 +185,7 @@ verified, and `ROOMS_FOR_IMPROVEMENT.md` the backlog in order of value.
 
 On the Professors page, under **Search through universities and research institutions**, the research terms start with your field keywords; edit them freely (**Fill from my field** fills them in again). With **Also search each country in its own languages** ticked, each country is also searched with the first reviewed translation of every field keyword into its languages (German for Germany and Austria; German, French and Italian for Switzerland), and everything ends up in one workbook. You can enter an institution name to narrow the registry search. Click **Search institutions**, then **Open workbook**. Once the institution database below exists, this search uses your OpenAlex topics to pick each country's most active institutions; without it, it reads the registry pages.
 
-The Coverage sheet shows how much of the active ROR registry matched and how much the app read. ROR covers many types of research organizations. Its name search ranks matches and can also return related organizations. Each institution with a listed website gets clickable Google searches with and without a professor title. The optional Serper key is used for this run only. With a key the app collects up to five on-domain result pages per query for human review. Check the person's current role and subject before counting them. The app does not open staff pages. The default pilot reads one registry page per country and allows 12 automatic queries per run.
+The Coverage sheet shows how much of the active ROR registry matched and how much the app read. ROR covers many types of research organizations. Its name search ranks matches and can also return related organizations. Each institution with a listed website gets clickable Google searches with and without a professor title, which you open yourself. The tool never needs a paid key. Under **Advanced, optional** you can enter a Serper key (a paid search service with free trial credits); it is used for this run only, and the app then collects up to five on-domain result pages per query for human review. Check the person's current role and subject before counting them. This search does not open staff pages; **Complete the list** (above) reads institution websites. The default pilot reads one registry page per country and allows 12 automatic queries per run.
 
 ## Institution database
 

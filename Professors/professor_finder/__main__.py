@@ -1,4 +1,7 @@
-"""Command line: python -m professor_finder [run|topics|check|get-key] [options]"""
+"""Command line: python -m professor_finder [run|topics|check|get-key|coverage] [options]
+
+coverage rebuilds the newest workbook with the sheets "Universities", "Research institutes and hospitals",
+"Coverage" and "Website only", merging every website result (Web_complement_*.json) of the same field."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +13,7 @@ from pathlib import Path
 import requests
 
 from . import config as config_mod
-from . import excel
+from . import coverage, excel
 from .finder import Finder, to_dicts
 from .http import Http
 from .openalex import OpenAlex
@@ -72,12 +75,22 @@ def cmd_run(cfg, args, log):
     tag = "".join(c for c in (getattr(args, "tag", "") or "") if c.isalnum() or c in "-_")
     name = f"Professors_{stamp}" + (f"_{tag}" if tag else "")
     out_dir = Path(cfg["output_dir"])
-    xlsx = excel.write(people, cfg, out_dir / f"{name}.xlsx", finder.http.stats, finder.notes,
-                       country_stats=finder.country_stats, estimate=finder.cost_estimate, more=finder.more)
-    (out_dir / f"{name}.json").write_text(       # main list first, then 'More candidates' (field list_band)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    json_path = out_dir / f"{name}.json"
+    json_path.write_text(       # the finder's own list: main list first, then 'More candidates' (field list_band)
         json.dumps(to_dicts(people) + to_dicts(finder.more), ensure_ascii=False, indent=1), encoding="utf-8")
+    # the countries the finder searched (a country it did not reach before a stop is left out of the coverage)
+    info = coverage.write_run_info(json_path, cfg, finder, list(finder.country_stats))
     if finder.below:
         excel.write_below(finder.below, out_dir / f"{name}_below_the_line.csv")
+    merged = None
+    try:                    # coverage sheets and earlier website results; never stops the run
+        merged = coverage.build(cfg, people, finder.more, finder.below, info, out_dir, json_path, log)
+    except Exception as exc:
+        log(f"Coverage sheets left out ({exc.__class__.__name__}: {exc})")
+    xlsx = excel.write(merged.people if merged else people, cfg, out_dir / f"{name}.xlsx", finder.http.stats,
+                       finder.notes, country_stats=finder.country_stats, estimate=finder.cost_estimate,
+                       more=merged.more if merged else finder.more, coverage=merged)
     s = finder.http.stats
     log(f"Done: {len(people)} professors" + (f" and {len(finder.more)} more candidates" if finder.more else "")
         + (f"; {len(finder.below):,} more below the line ({name}_below_the_line.csv)" if finder.below else "")
@@ -87,6 +100,18 @@ def cmd_run(cfg, args, log):
         + (f", budget left ${finder.http.openalex_remaining_usd:.4f}" if finder.http.openalex_remaining_usd is not None else ""))
     for n in finder.notes:
         log("NOTE: " + n)
+    return 0
+
+
+def cmd_coverage(cfg, args, log):
+    """Rebuild the newest workbook (or --finder-output) with the coverage sheets and every website result of the
+    same field. Nothing is asked from OpenAlex."""
+    try:
+        res = coverage.refresh(cfg, getattr(args, "finder_output", None), log=log, merge_web=not args.no_web)
+    except ValueError as exc:            # no professor list yet, or not a finder output
+        log(str(exc))
+        return 1
+    log(f"Done: {res['result'].text} -> {res['path']}")
     return 0
 
 
@@ -153,7 +178,7 @@ def cmd_get_key(cfg, args, log):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="professor_finder", description=__doc__)
-    ap.add_argument("command", nargs="?", default="run", choices=["run", "topics", "check", "get-key"])
+    ap.add_argument("command", nargs="?", default="run", choices=["run", "topics", "check", "get-key", "coverage"])
     ap.add_argument("--config", default=str(HERE / "professors_config.yaml"))
     ap.add_argument("--countries", help="comma-separated ISO codes, e.g. DE,AT,CH (default: all in config)")
     ap.add_argument("--quick", action="store_true", help="test up to three configured countries with a small limit")
@@ -161,6 +186,8 @@ def main(argv=None):
     ap.add_argument("--no-cap", action="store_true", help="list everyone who passes the floors (no max_per_country)")
     ap.add_argument("--tag", help="added to the output file names, e.g. Professors_<date>_<tag>.xlsx")
     ap.add_argument("--estimate-only", action="store_true", help="log the run's estimated OpenAlex cost and stop")
+    ap.add_argument("--finder-output", help="coverage: the Professors_*.json to rebuild (default: the newest)")
+    ap.add_argument("--no-web", action="store_true", help="coverage: leave the website results out")
     ap.add_argument("--email", help="for get-key")
     ap.add_argument("--query", help="search OpenAlex topics in any discipline")
     ap.add_argument("--prompt", action="store_true", help="prompt for an OpenAlex topic search")
@@ -170,7 +197,8 @@ def main(argv=None):
     log(f"--- professor_finder {args.command} ---")
     if cfg.get("cache_note"):
         log(cfg["cache_note"])
-    handler = {"run": cmd_run, "topics": cmd_topics, "check": cmd_check, "get-key": cmd_get_key}[args.command]
+    handler = {"run": cmd_run, "topics": cmd_topics, "check": cmd_check, "get-key": cmd_get_key,
+               "coverage": cmd_coverage}[args.command]
     try:
         return handler(cfg, args, log)
     except KeyboardInterrupt:

@@ -161,6 +161,16 @@ _s, _parts, _pen = scoring.supervisor_score({"rank": "Likely emeritus (est.)", "
                                              "excluded": ["Emeritus / retired"], "share_w": 1, "wfw": 20, "h": 40},
                                             scoring.score_settings({}))
 assert _pen == ["estimated rank Likely emeritus (est.)"], _pen
+# fit terms that field expansion took from OpenAlex keyword lists count less than your own keyword; junk is skipped
+_c = scoring.compile_fit({"entrepreneurship (field expansion)": {"weight": 2, "terms": ["entrepreneurship*", "innovation*",
+                                                                                       "a", ";"]},
+                          "Mine": {"weight": 3, "terms": ["AI"]}},
+                         {"fit_themes": ["entrepreneurship (field expansion)"], "keywords": ["entrepreneurship"]})
+assert [(t, w, p.pattern) for t, w, p in _c] == [("entrepreneurship (field expansion)", 2.0, r"\bentrepreneurship\w*"),
+                                                 ("entrepreneurship (field expansion)", 1.0, r"\binnovation\w*"),
+                                                 ("Mine", 3.0, r"\bai\b")], _c
+assert scoring.fit_score(["Innovation in firms"], _c)[0] < scoring.fit_score(["Entrepreneurship in firms"], _c)[0]
+assert [w for _t, w, _p in scoring.compile_fit({"x": {"weight": 2, "terms": ["innovation*"]}}, {}, 1)] == [2.0]
 print("part 1 OK")
 
 

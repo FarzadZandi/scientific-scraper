@@ -14,6 +14,10 @@ topics: []
 # topic_weights:
 #   T10058: {weight: 1.0, tier: core}
 fit_terms: {}
+# Field expansion adds one fit theme per keyword: your keyword plus related keywords from OpenAlex's keyword
+# lists, which can be broad ("innovation", "social capital"). Those related terms count this much; your own
+# keyword keeps the theme's weight (2). Themes you write yourself are used as written.
+fit_related_weight: 1
 # true: CWTS core journals only (removes most predatory and local outlets). false: all journals
 # (history and similar fields need this). auto: decided per country, all journals when core journals
 # hold less than auto_core_min_share of the field's works there (with expanded topics: of the works in
@@ -123,6 +127,22 @@ known_contacts_file: known_contacts.csv
 output_dir: output
 cache_dir: auto
 cache_days: 30
+
+# Coverage sheets in the workbook ("Universities", "Research institutes & hospitals", "Coverage", "Website only").
+# The targets (2 professors per university, 1 PI per institute or hospital) and what counts as confirmed are
+# the website step's settings under web_complement below.
+coverage:
+  # An institution is active in your field with at least this many papers in your topics there (institution
+  # database), or with someone there on the main list, or with a confirmed professor or PI found there.
+  min_field_works: 3
+  # Supervisor score points for a title confirmed on the institution's own website.
+  web_title_bonus: 5
+  # Merge the website step's results (Web_complement_*.json of the same field) into the workbook; results older
+  # than web_results_days are left out (0 = any age).
+  merge_web: true
+  web_results_days: 180
+  # What "Search institution websites" in the app reads: university, research institute, hospital.
+  search_categories: [university, research institute, hospital]
 
 # Institution search. After build_institution_db.bat has run, the app searches each country's most
 # active institutions in your topics. Without the database it reads ROR registry pages instead.

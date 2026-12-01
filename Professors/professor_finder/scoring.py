@@ -78,18 +78,36 @@ def seniority(role_title: str, h_index: int, first_year: int | None, works: int)
     return est, "Estimated from publication record"
 
 
-def compile_fit(fit_terms: dict) -> list[tuple[str, int, re.Pattern]]:
-    """fit_terms: {theme: {"weight": int, "terms": [...]}} -> compiled list."""
+RELATED_FIT_WEIGHT = 1   # fit terms field expansion took from OpenAlex keyword lists (your own keywords: 2)
+
+
+def compile_fit(fit_terms: dict, profile: dict | None = None,
+                related_weight: float | None = RELATED_FIT_WEIGHT) -> list[tuple[str, float, re.Pattern]]:
+    """fit_terms: {theme: {"weight": int, "terms": [...]}} -> [(theme, weight, pattern)], one per term.
+
+    Themes that field expansion generated (field_profile.fit_themes) hold one of your keywords plus related
+    keywords from OpenAlex's keyword lists, which can be broad ("innovation", "social capital"). Those related
+    terms count related_weight (fit_related_weight in the settings), at most the theme's weight; your own keyword
+    keeps the theme's weight. Your own themes are used as written. Terms without two letters or digits (";",
+    "a", left by older field expansions) are skipped."""
+    profile = profile if isinstance(profile, dict) else {}
+    generated = {str(t) for t in profile.get("fit_themes") or []}
+    own = {fold(str(k)).strip().rstrip("*") for k in profile.get("keywords") or []}
     out = []
     for theme, spec in (fit_terms or {}).items():
-        w = int(spec.get("weight", 1))
-        for term in spec.get("terms", []):
+        if not isinstance(spec, dict):
+            continue
+        w = float(spec.get("weight", 1) or 0)
+        for term in spec.get("terms", []) or []:
             term = fold(str(term)).strip()
-            if not term:
+            if len(re.sub(r"[^a-z0-9]", "", term)) < 2:
                 continue
+            tw = w
+            if related_weight is not None and theme in generated and term.rstrip("*") not in own:
+                tw = min(w, float(related_weight))
             pat = re.escape(term).replace(r"\*", r"\w*")
             tail = "" if term.endswith("*") else r"\b"
-            out.append((theme, w, re.compile(rf"\b{pat}{tail}")))
+            out.append((theme, tw, re.compile(rf"\b{pat}{tail}")))
     return out
 
 

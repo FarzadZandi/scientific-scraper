@@ -100,7 +100,8 @@ def main():
     if not topics:
         print("Next: double-click Setup.bat to open the app. Under Professors, type your keywords in "
               "\"Describe your field\" and choose Build my field (or double-click Professors\\expand_field.bat).")
-    print("In the app, Quick run tests a few countries; Find professors searches every chosen country.")
+    print("In the app, Do everything builds your field, finds professors, builds the institution list, reads the "
+          "institution websites and opens your worklist. Quick run tests a few countries first.")
     print("Run Positions websites\\run_positions.bat, or use the PhD positions page of the app, to find PhD ads.")
     print("See README.md for the free OpenAlex key and the scoring settings.")
 
