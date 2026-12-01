@@ -202,45 +202,91 @@ languages) and `max_cost_usd: 0.10`. Command line:
 
 The professor finder finds most professors through OpenAlex, but not all: new hires, people without a proper
 OpenAlex record at their current institution, and PIs at hospitals and institutes who publish little in your
-topics. Double-click `Professors\find_on_websites.bat` and choose **1**. It reads the finder's newest output
-(main list and "More candidates") and counts, per institution, the professors whose rank ORCID states. A
-university needs at least 2, a research institute or hospital at least 1, but only when the institution is
-active in your field (field works in the institution database, people on the finder's lists, or your field's
-terms on its website). For every institution below that target it reads the institution's own website: robots.txt,
-the sitemap, the homepage and links that look like people, team, staff, chair or department pages in the
-country's languages. It keeps pages that hold your field's terms (at most 15 per institution) and reads the people
-with a title next to their name. It keeps professors (full, associate, assistant, junior), chairs, heads of
-institute or department, group leaders, PIs, directors of research, readers and clinical heads. It leaves out
-postdocs, PhD students, assistants, lecturers, visiting, guest, adjunct, honorary and emeritus staff,
-administrators, former members, and names in news, events, job adverts or publication lists. It never uses a
-search engine, waits 2 seconds between requests to the same site (or the site's crawl-delay), leaves sites
-with bot protection alone, and keeps only name, title, unit, institution and page link: e-mail addresses and
-phone numbers are removed from every page before it is read or saved.
+topics. The web complement looks for them on the institutions' own websites. **Its automatic step finds people
+at some institutions; the worklist covers the rest.** Many university sites cannot be read by a program within
+the rules (bot checks, staff lists built by JavaScript, staff in a separate research portal, departments deep
+in the site), so the worklist is the main path: you find the right page in your own browser, the tool reads it.
 
-A person counts as in your field when your field's terms stand in their own line or block (chair, group,
-the text next to the name) or, when that line names no topic, in their unit's heading; people the finder lists
-are kept anyway. Chair names such as "Entrepreneurship (Prof. Patzelt)" give the person in the brackets, with
-the full name taken from the finder's list. Universities and research institutes or hospitals are searched
-separately (`institutions_per_country`, `institutes_per_country`), using the institution database's category.
-Sites that show a bot challenge, staff lists built by JavaScript, or pages robots.txt closes are not read; those
-institutions go to the worklist with the reason.
+**Step 1, automatic.** Double-click `Professors\find_on_websites.bat` and choose **1**. It reads the finder's
+newest output (main list and "More candidates") and counts, per institution, the professors whose rank ORCID
+states. A university needs at least 2, a research institute or hospital at least 1, but only when the
+institution is active in your field (field works in the institution database, people on the finder's lists, or
+your field's terms on its website). For every institution below that target it reads the institution's own
+website: robots.txt, the sitemap, the homepage and links that look like people, team, staff, chair or department
+pages in the country's languages, at most 15 pages per institution. It never uses a search engine, waits 2
+seconds between requests to the same site (or the site's crawl-delay), never bypasses a bot check, and keeps only
+name, title, unit, institution and page link: e-mail addresses and phone numbers are removed from every page
+before it is read or saved.
 
-Each person is matched to the finder's lists, then to its below-the-line list, then (only when still unknown)
-to OpenAlex with an author search, within 20% of the free daily allowance. The result is
-`Professors\output\Web_complement_<date>.xlsx` (and a `.json` the finder's workbook can merge later):
+A person is kept when their title says they can supervise a doctorate there (table below) and your field's terms
+stand in their own line or block (chair, group, the text next to the name) or, when that line names no topic, in
+their unit's heading; people the finder lists are kept anyway. People with a title whose own line names another
+topic go to the sheet **Left out (other field)**. Chair names such as "Entrepreneurship (Prof. Patzelt)" give
+the person in the brackets.
+
+**Step 2, the worklist (your turn).** The sheet **Worklist (your turn)** lists every institution still below
+target, most field papers first, with one plain reason (bot check, script-built staff lists, staff in a separate
+portal, closed by robots.txt, no field unit found in N pages, too few professors on the pages read, not read
+this run), what to do, and ready-made Google, Bing and DuckDuckGo searches that you open in your own browser.
+
+- Paste the address of the department's or chair's people page in the yellow column (several addresses may
+  share a cell; "Checked on" is for your own note).
+- Where the tool cannot read the site (bot check, script-built list, robots.txt), open the page in your
+  browser, save it with **Ctrl+S** (".html" or "Webpage, single file" ".mhtml") next to the workbook and write
+  the file's name in **Saved page file**. The tool reads the saved file and makes no request to the site.
+- Save the workbook, run `find_on_websites.bat` and choose **2** (or drop the workbook onto it). The result is
+  `Web_complement_<date>_worklist.xlsx`; the earlier people stay in it.
+
+A page you paste or save counts as your field's people page: everyone with a professor or PI title on it is
+kept unless their own line names another topic. Titles are read next to the name, in table cells, in
+definition lists ("Position: Professor") and in a person's page header. For people listed without a title (for
+example "dr. Carine van Rhijn"), the tool opens their own page linked from yours (same site, at most
+`profile_pages` per page) and reads the title under the name. When a list is split into pages (2, 3, next), the
+next pages are read too.
+
+**Saved pages without a worklist.** Choose **3** in `find_on_websites.bat`, or drop a saved page (or a folder of
+them) onto it, and type the institution's name. No request is made. Save the people pages of the people listed
+without a title into the same folder to have their titles read as well.
+
+The workbook `Professors\output\Web_complement_<date>.xlsx` (and a `.json` the finder's workbook can merge later):
 
 - **New people**: people the finder did not list, with the title as written, a confidence (high: title next to
-  the name on a people page of the right unit), the evidence link, and whether OpenAlex knows them.
+  the name on a people page of the right unit or in the person's own page header), the evidence link, and
+  whether OpenAlex knows them. Each person is matched to the finder's lists, then to its below-the-line list,
+  then (only when still unknown) to OpenAlex with an author search, within 20% of the free daily allowance.
 - **Confirmed titles**: people the finder already lists, with the title their institution's page gives.
-- **Universities below target** and **Institutes below target**: before and after the web step.
-- **Worklist (your turn)**: institutions still below target, each with ready-made Google, Bing and DuckDuckGo
-  searches (`site:<domain> "<field term>" (title words)`) that you open in your own browser. Paste the address
-  of the right page in the yellow column (several addresses may share a cell), save the file, then run
-  `find_on_websites.bat` and choose **2** (or drop the file onto it). The tool reads only those pages, after
-  checking robots.txt, and writes `Web_complement_<date>_worklist.xlsx`.
+- **Universities below target** and **Institutes below target**: before and after the web step, with the reason.
+- **Worklist (your turn)** and **Left out (other field)**: see above.
 - **No field activity**: institutions without field works or field terms.
 - Google Scholar: a profile link when Wikidata has one, otherwise a search link you click. Scholar is never read.
 
-Settings are under `web_complement` in `professors_config.yaml` (targets, pages per institution, institutions
-per country, extra field terms, the OpenAlex share). Command line:
-`python -m professor_finder.web_find [--countries DE,AT] [--institutions "name or ID; ..."] [--from-worklist [file]] [--estimate-only] [--offline]`.
+**Which titles count.** People who can supervise a doctorate there, as the supervisor of record or as the
+regular second supervisor in a permanent or tenure-track post. Where the right to supervise comes with the
+habilitation (Germany, Austria, Poland, Czechia, Slovakia; France with the HDR), the habilitation or a
+professorship is what counts; elsewhere the assistant professor level does. The same word can mean different
+things: "docent" is an assistant professor in Belgium and Slovenia, an associate professor in Sweden and
+Czechia, and a teaching post in the Netherlands; "lektor" is an associate professor in Denmark and Sweden and a
+language teacher in Germany and Poland; "lecturer" counts in the UK and Ireland only; "profesor asociado" is a
+part-time post in Spain. Status words (emeritus, visiting, guest, adjunct, honorary, former) never count.
+
+| Language | Counts (can supervise) | Does not count |
+|---|---|---|
+| English | professor, associate and assistant professor, reader, senior lecturer and lecturer (UK, Ireland, Malta, Cyprus), chair, head of institute or department, group leader, PI, director of research | postdocs, research fellows and scientists, senior researchers, teaching fellows, lecturers outside the UK and Ireland, visiting, adjunct, honorary, emeritus, professors of practice |
+| German | Univ.-Prof., Professor(in), W3, W2, apl. Prof., Jun.-Prof., W1, Tenure-Track- and Assistenzprofessur, assoz. Prof., ao. Univ.-Prof., PD, Priv.-Doz., Dr. habil., Lehrstuhlinhaber(in), Institutsleiter(in), (Nachwuchs-)Gruppenleiter(in), Arbeitsgruppenleiter(in), Chefarzt/-ärztin | wissenschaftliche(r) Mitarbeiter(in), Akademische(r) (Ober-)Rat/Rätin, Lehrkraft, Dozent(in), Lektor(in), Senior Lecturer, Oberassistent(in), Universitätsassistent(in), Honorar-, Gast-, Senior- and Vertretungsprofessur, emeritus |
+| Dutch | hoogleraar (also bijzonder), universitair hoofddocent (UHD), universitair docent (UD), docent in Belgium (the first permanent rank), afdelingshoofd, groepsleider | docent and lector in the Netherlands (teaching posts), onderzoeker, postdoc, promovendus, gastmedewerker, emeritus |
+| French | professeur des universités, professeur (ordinaire, associé and assistant in Switzerland and Belgium), maître de conférences HDR, directeur de recherche, chargé de recherche with HDR or leading a team, chargé de cours in Belgium, privat-docent, chef d'équipe, directeur d'unité | maître de conférences without HDR and chargé de recherche not leading a team (co-supervisors only), professeur associé in France (part-time), chargé de cours in France, ATER, ingénieur de recherche, doctorant, post-doctorant, émérite, invité |
+| Italian | professore/professoressa ordinario/a, associato/a, ricercatore a tempo determinato tipo B (RTD-B), ricercatore in tenure track (RTT), ricercatore a tempo indeterminato, professore aggregato, direttore, responsabile scientifico | RTD-A, assegnista, borsista, dottorando, professore/docente a contratto, cultore della materia, tecnico, emerito |
+| Spanish and Catalan | catedrático/a, profesor/a titular, contratado/a doctor/a, permanente laboral, agregado/a, ayudante doctor/a, lector/a (Catalonia), investigador/a principal, profesor/a de investigación, investigador/a científico/a, Ramón y Cajal | profesor/a asociado/a (part-time), colaborador/a, sustituto/a, interino/a, ayudante without doctorate, investigador/a predoctoral or postdoctoral, becario/a, Juan de la Cierva, emérito/a, visitante |
+| Portuguese | professor catedrático, associado, auxiliar, coordenador, adjunto, investigador coordenador, principal and auxiliar | assistente, bolseiro, doutorando, pós-doc, investigador júnior, professor convidado |
+| Polish | prof. dr hab., profesor, profesor uczelni (prof. ucz., prof. UW and similar), dr hab., kierownik zakładu or katedry | dr without habilitation (adiunkt), asystent, wykładowca, lektor, doktorant |
+| Czech and Slovak | prof., doc. (docent), vedoucí katedry | odborný asistent, asistent, lektor, vědecký pracovník, doktorand |
+| Swedish | professor, biträdande professor, universitetslektor, lektor, docent, forskarassistent, prefekt, forskargruppsledare | adjunkt, postdoktor, doktorand, adjungerad, gästprofessor, emeritus |
+| Danish | professor (also MSO), lektor, adjunkt, institutleder, forskningsleder, gruppeleder | postdoc, ph.d.-studerende, videnskabelig assistent, undervisningsassistent |
+| Norwegian | professor, førsteamanuensis, instituttleder, gruppeleder | universitetslektor, førstelektor, dosent (teaching posts), stipendiat, postdoktor, professor II |
+| Finnish | professori, apulaisprofessori, yliopistonlehtori, dosentti, akatemiatutkija, tutkimusjohtaja, ryhmänjohtaja | tutkijatohtori, väitöskirjatutkija, yliopisto-opettaja, lehtori |
+| Icelandic and Estonian | prófessor, dósent, lektor (Iceland); professor, kaasprofessor, dotsent (Estonia) | nýdoktor, doktorsnemi, stundakennari; järeldoktor, nooremteadur, lektor (Estonia) |
+| Other languages | full, associate and assistant professor ranks (redni, izredni profesor and docent; egyetemi tanár, docens and adjunktus; profesor and conferențiar universitar; Prof. Dr., Doç. Dr. and Dr. Öğr. Üyesi; καθηγητής, αναπληρωτής and επίκουρος καθηγητής; професор and доцент), conducător de doctorat | asistent, lektor, lector universitar, Öğr. Gör., Arş. Gör., λέκτορας, асистент, викладач, tanársegéd |
+
+Settings are under `web_complement` in `professors_config.yaml` (targets, pages per institution, own pages per
+pasted page, institutions per country, extra field terms, the OpenAlex share). Command line:
+`python -m professor_finder.web_find [--countries DE,AT] [--institutions "name or ID; ..."] [--from-worklist [file]] [--from-saved <file or folder> --institution "<name>"] [--estimate-only] [--offline]`.

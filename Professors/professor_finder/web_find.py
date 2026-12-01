@@ -2,7 +2,9 @@
 missed them, and confirm the titles of people it found.
 
 Run:  python -m professor_finder.web_find                      (find_on_websites.bat)
-      python -m professor_finder.web_find --from-worklist [file]  (read the pages you pasted)
+      python -m professor_finder.web_find --from-worklist [file]  (read the pages you pasted or saved)
+      python -m professor_finder.web_find --from-saved <file or folder> --institution "<name>"
+                                                              (read pages you saved in your browser)
 
 1. Read the finder's newest output (main list and "More candidates"). Count the confirmed professors or
    PIs per institution (rank stated in ORCID). Universities need university_target (2), research
@@ -21,10 +23,12 @@ Run:  python -m professor_finder.web_find                      (find_on_websites
 4. Names are folded (accents, order, initials) and merged, then matched to the finder's rows, to its
    below-the-line list and, when still unknown, to OpenAlex (author search, a small share of the free
    allowance, estimated first).
-5. Output: output/Web_complement_<date>.xlsx and .json. Institutions still below target get search
-   links that you open in your own browser; paste the right page address into the sheet and run
-   --from-worklist. The tool itself never requests a search engine page and never requests Google
-   Scholar.
+5. Output: output/Web_complement_<date>.xlsx and .json. The automatic step finds people at some
+   institutions; the worklist covers the rest. Institutions still below target get one plain reason and
+   search links that you open in your own browser; paste the right page address into the sheet (or save
+   the page in your browser with Ctrl+S and write the file's name) and run --from-worklist. Pasted pages
+   count as the field's people page; for people listed there without a title, their own pages are read.
+   The tool itself never requests a search engine page and never requests Google Scholar.
 
 E-mail addresses and phone numbers are removed from every page before it is read or cached; only
 name, title, unit, institution and the page link are kept.
@@ -70,6 +74,7 @@ DEFAULTS = {
     "branch_pages": 5,                # pages per site branch (host + first folder) until it shows the field
     "max_institutions": 0,            # in the whole run (0 = no limit)
     "pages_per_institution": 15,
+    "profile_pages": 60,              # pasted pages: own pages read per pasted page for people listed without a title
     "sitemaps_per_institution": 3,
     "inactive_pages": 0,              # >0: read this many pages of institutions without field works
     "inactive_per_country": 20,       # ... for at most this many of them per country
@@ -257,36 +262,53 @@ JOB_TEXT_RX = re.compile(r"we are looking for|we are seeking|wir suchen|stellena
 
 # ----------------------------------------------------------------------------------- title rules
 # All rules are applied to folded text (lower case, accents removed, ß -> ss, ł -> l).
+# Which ranks count: people who can supervise a doctorate there, as the supervisor of record or as the
+# regular second supervisor in a permanent or tenure-track post. In systems where the right to supervise
+# comes with the habilitation (Germany, Austria, Poland, Czechia, Slovakia, France with the HDR), the
+# habilitation or a professorship is what counts; elsewhere the assistant professor level does.
+# RANK_TABLE (below) says it per language, for the README and the report.
 STATUS_RX = re.compile(
     r"emerit|\bem\.\s*(?:o\.\s*)?(?:univ|prof|dr)|\bprof\.?\s*em\.|\bi\.\s?r\.(?!\w)|\bim ruhestand|\bretired\b|\bin memoriam\b|"
-    r"\bverstorben|\bdeceased\b|\bvisiting\b|\bguests?\b|\bgast(?:prof|wissenschaft|dozent|forscher)|"
-    r"\badjunct\b|\bhonorary\b|\bhonorarprof|\bhon\.?\s?-?\s?prof|\bformer\s+(?:member|staff|professor|"
-    r"colleague|employee|phd|postdoc|doctoral|researcher|head|director)|\behemalige|\balumn[ia]e?\b|"
-    r"\bprofessor ii\b|\bprofessore? a contratto|\bdocente a contratto|\bprofessor convidado|"
-    r"\bprofesor visitante|\bexternal lecturer|\blehrbeauftragte|\bassociate member|"
-    r"\baffiliated (?:professor|member|researcher|faculty)|\bpensionierte|\bprofessor in residence")
+    r"\bverstorben|\bdeceased\b|\bvisiting\b|\bguests?\b|\bgast(?:prof|wissenschaft|dozent|forscher|medewerker|"
+    r"onderzoeker|docent|hoogleraar)|\badjunct\b|\bhonorary\b|\bhonorarprof|\bhon\.?\s?-?\s?prof|\bhonorari[oa]\b|"
+    r"\bformer\s+(?:member|staff|professor|colleague|employee|phd|postdoc|doctoral|researcher|head|director)|"
+    r"\behemalige|\balumn[ia]e?\b|\bprofessor ii\b|\bprofessore? a contratto|\bdocente a contratto|"
+    r"\bprofessor convidado|\bprofesor visitante|\bprofesseure? invitee?\b|\bexternal lecturer|\blehrbeauftragte|"
+    r"\bassociate member|\baffiliated (?:professor|member|researcher|faculty)|\bpensionierte|"
+    r"\bprofessor in residence|\bprofessor of (?:the )?practice|\bseniorprof|\bvertretungsprof|\blehrstuhlvertret|"
+    r"\bvertretung der professur|\bprofessurvertret|\bemerytowan|\bin pensione\b|\bjubilad[oa]\b|\bομοτιμ")
+
+# Keep rules that mean the same in every country (the ones whose meaning changes are in COUNTRY_KEEP).
 KEEP_RULES = [   # (title class, rule); the first class whose rule matches wins
     ("Assistant professor", r"\bassistant prof|\basst\.?\s*prof|\bass\.?\s*-?\s*prof|\bassistenzprof|"
                             r"\btenure[- ]track|\buniversitair docent\b|\bricercat(?:ore|rice) (?:a tempo determinato )?"
-                            r"(?:di )?tipo b|\brtd[- ]?b\b|\badiunkt\b|\bprofesor ayudante doctor|\bbitradande lektor|"
-                            r"\bapulaisprofessori|\bmaitre assistant"),
+                            r"(?:di )?tipo b\b|\brtd[- ]?b\b|\bricercat(?:ore|rice) (?:universitari[oa] )?(?:in )?tenure|"
+                            r"\brtt\b|\bricercat(?:ore|rice) (?:a tempo indeterminato|universitari[oa]|confermat[oa])|"
+                            r"\bprofessor(?:e|essa)? aggregat[oa]|\bprofesor(?:a)? ayudante doctor|"
+                            r"\bprofessor(?:a)? auxiliar|\bbitradande (?:lektor|professor)|\bforskarassistent|"
+                            r"\bapulaisprofessori|\bmaitre assistant|\bprofesseure? assistante?\b|\bprofesseure? boursiere?|"
+                            r"\bdr\.?\s*ogr\.?\s*uyesi|\byrd\.?\s*doc|\bεπικουρ\w*\s+καθηγητ|\bramon y cajal|"
+                            r"\begyetemi adjunktus|\binvestigador(?:a)? auxiliar"),
     ("Junior professor", r"\bjun(?:ior)?\.?\s*-?\s*prof|\bjuniorprof|\bw1\b"),
     ("Associate professor", r"\bassociate prof|\bassoc\.?\s*prof|\bassoz\.?\s*prof|\bassoziierte?r? prof|"
                             r"\bausserordentliche[rn]? prof|\bao\.?\s*univ\.?\s*-?\s*prof|\ba\.\s?o\.\s?univ|"
-                            r"\bprofessor(?:e|essa)? associat|\bprofesseure? associee?|\bprofesor(?:a)? titular|"
-                            r"\bprofesor(?:a)? agregad|\bprofesor(?:a)? contratad[oa] doctor|\buniversitair hoofddocent|"
-                            r"\bhoofddocent|\buhd\b|\bforsteamanuensis|\bmaitre de conferences|\bprofesor(?:ka)? uczelni|"
-                            r"\bprof\.?\s*ucz|\bprofesor nadzwyczajny|\bizredni prof|\bizvanredni prof|"
-                            r"\bvanredni prof|\bdoc\.?\s*dr|\begyetemi docens|\bconferentiar|\bdocentka\b|"
-                            r"\bdoc\.\s?(?:ing|phdr|mgr|rndr|judr|mudr)|\bw2\b|\bapl\.?\s*prof|\bausserplanm|"
-                            r"\buniversitetslektor|\blektor\b|\bdosentti|\bdocent\b"),
-    ("Professor", r"\bfull prof|\bprofessor(?:in)?\b|\bprof\b|\bprofesseure?\b|\bprofessor(?:e|essa)\b|"
-                  r"\bprofesor(?:a|ius|s|i|e)?\b|\bprofessori\b|\bprofesor\b|\bhoogleraar|\buniv\.?\s*-?\s*prof|"
+                            r"\bprofessor(?:e|essa)? associ(?:at|ad)[oa]|\bprofesor(?:a)? titular|\bprofessor(?:a)? titular|"
+                            r"\bprofesor(?:a)? agregad|\bprofessor(?:a)? agregat|\bprofesor(?:a)? contratad[oa] doctor|"
+                            r"\bprofesor(?:a)? permanente laboral|\buniversitair hoofddocent|\bhoofddocent|\buhd\b|"
+                            r"\bforsteamanuensis|\bmaitre(?:sse)? de conferences?\b(?=[^|;\n]{0,50}\b(?:hdr|habilitee?|"
+                            r"habilitation)\b)|\bmcf\b(?=[^|;\n]{0,12}\bhdr\b)|\bmaitre d'enseignement et de recherche|"
+                            r"\bmaitre de recherches?\b|\bprofesor(?:ka)? uczelni|\bprof\.?\s*ucz|\bprofesor nadzwyczajny|"
+                            r"\bizredni prof|\bizvanredni prof|\bvanredni prof|\bdoc\.?\s*dr\b|"
+                            r"\bdoc\.\s?(?:[a-z]{1,6}dr|mgr|ing|mga)\b|\begyetemi docens|\bconferentiar|\bw2\b|"
+                            r"\bapl\.?\s*prof|\bausserplanm|\btitularprof|\bkaasprofessor|\basocietais profesors|"
+                            r"\bprofessor(?:a)? coordenador|\bαναπληρωτ\w*\s+καθηγητ"),
+    ("Professor", r"\bfull prof|\bprofessor(?:in)?\b|\bprof\b|\bprofesseure?\b|\bprofessor(?:e|essa)\b|professur\b|"
+                  r"\bprofessorship|\bprofesor(?:a|ius|s|i|e)?\b|\bprofessori\b|\bhoogleraar|\buniv\.?\s*-?\s*prof|"
                   r"\buniversitatsprofessor|\bordentliche[rn]? prof|\bordinari[oa]\b|\bcatedratic|\bkathigit|"
-                  r"\bкатедр|\bпрофесор|\begyetemi tanar|\bredovit|\bredni prof|\bprofesor zwyczajny|\bw3\b|"
-                  r"\bollamh\b|\bprofesor\b"),
+                  r"\bκαθηγητ|\bпрофесор|\begyetemi tanar|\bredovit|\bredovn|\bredni prof|\bprofesor zwyczajny|"
+                  r"\bw3\b|\bollamh\b|\bpu-?ph\b"),
     ("Chair or head", r"\bchair(?:holder|woman|man)?\b(?! of the (?:board|committee|examination))|\bchaired\b|"
-                      r"\blehrstuhl(?:inhaber|leiter)|\binhaber(?:in)? de[rs] lehrstuhls?|"
+                      r"\blehrstuhl(?:inhaber|leiter)|\binhaber(?:in)? de[rs] lehrstuhls?|\bleerstoelhouder|"
                       r"\b(?:deputy )?head of (?:the )?(?:institute|department|dept|chair|group|unit|division|"
                       r"research|lab|laboratory|centre|center|section|school|clinic|programme group)|"
                       r"\binstitutsleit|\bleiter(?:in)? de[rs] (?:instituts|lehrstuhls|abteilung|arbeitsgruppe|"
@@ -298,40 +320,172 @@ KEEP_RULES = [   # (title class, rule); the first class whose rule matches wins
                       r"\bdirettore (?:del dipartimento|dell'istituto|della clinica|di unita|di struttura)|"
                       r"\bprimario\b|\bdirect(?:eur|rice) de (?:laboratoire|l'institut|l'unite|departement)|"
                       r"\bdirect(?:eur|rice) d'unite|\bkierownik (?:zakladu|katedry|instytutu|pracowni)|"
-                      r"\bvedouci (?:katedry|ustavu)|\bpredstojnik|\bafdelingshoofd|\bvakgroepvoorzitter|"
-                      r"\bprefekt\b|\bclinical professor|\bhead of clinic"),
+                      r"\bdyrektor (?:instytutu|centrum)|\bvedouci (?:katedry|ustavu)|\bpredstojnik|\bafdelingshoofd|"
+                      r"\bvakgroepvoorzitter|\bprefekt\b|\bclinical professor|\bhead of clinic|\binstitut+leder|"
+                      r"\bsektionsleder|\btanszekvezeto|\bintezetigazgato|\bintezetvezeto|"
+                      r"\bръководител на катедра|\bзавідувач кафедри|\bшеф катедре|\bраководител на катедра"),
     ("Group leader or PI", r"\b(?:research )?group lead|\bteam lead|\blab head|\blab lead|\bprincipal investigator|"
                            r"(?<![a-z])pi\b|\bgruppenleit|\bnachwuchsgruppenleit|\bforschungsgruppenleit|"
                            r"\barbeitsgruppenleit|\bleiter(?:in)? der (?:nachwuchs)?(?:forschungs)?gruppe|"
                            r"\bemmy noether|\berc (?:starting|consolidator|advanced) grant|\bchef d'equipe|"
                            r"\bresponsable d'equipe|\bcapogruppo|\bjefe de grupo|\bgroepsleider|"
-                           r"\bforskningsledare|\bgruppeleder|\bryhmanjohtaja"),
-    ("Director of research", r"\bdirector of research|\bresearch director|\bdirect(?:eur|rice) de recherche|"
+                           r"\bforskningsledare|\bforskargruppsledare|\bgruppledare|\bgruppeleder|\bforskningsleder|"
+                           r"\bryhmanjohtaja|\bakatemiatutkija|\bcsoportvezeto|\bresponsabile scientific[oa]|"
+                           r"\binvestigador(?:a)? principal|\bdirector(?:a)? del grupo|"
+                           r"\bcharge(?:e)? de recherches?\b(?=[^|;\n]{0,60}\b(?:hdr|habilitee?|responsable d'equipe|"
+                           r"chef d'equipe|team leader|group leader|pi)\b)"),
+    ("Director of research", r"\bdirector of research|\bresearch director|\bdirect(?:eur|rice) de recherches?|"
                              r"\bdirettore di ricerca|\bdirigente di ricerca|\bprofesora? de investigacion|"
-                             r"\bresearch professor|\bforschungsdirektor"),
-    ("Reader or senior lecturer", r"\breader\b|\bsenior lecturer\b|\bprincipal lecturer"),
-    ("Habilitated", r"\bpriv\.?\s*-?\s*doz|\bprivatdozent|\bpd\.?\s+dr|\bdr\.?\s*hab\b|\bhabil\.?(?!\w)|\bhabilitiert"),
+                             r"\bresearch professor|\bforschungsdirektor|\binvestigador(?:a)? coordenador|"
+                             r"\binvestigador(?:a)? cientific[oa]|\btutkimusjohtaja|\bkutatoprofesszor|"
+                             r"\bcercetator stiintific (?:gradul )?i\b"),
+    ("Reader or senior lecturer", r"\breader\b|\bprincipal lecturer"),
+    ("Habilitated", r"\bpriv\.?\s*-?\s*doz|\bprivatdozent|\bprivat-?\s?docent|\bpd\.?\s+dr|\bdr\.?\s*hab\b|"
+                    r"\bhabil\.?(?!\w)|\bhabilitiert|\bhdr\b|\bhabilitee? a diriger|\buniv\.?\s*-?\s*doz|"
+                    r"\buniversitatsdozent|\bconducator de doctorat|\babilitat\b"),
 ]
+CLASS_ORDER = [c for c, _ in KEEP_RULES]
 WEAK_CLASSES = {"Reader or senior lecturer", "Habilitated"}
+LEAD_CLASSES = {"Chair or head", "Group leader or PI", "Director of research"}
+# Keep rules whose meaning depends on the country: (countries, class, rule)
+COUNTRY_KEEP = [
+    ("SE FI CZ SK DK EE IS LT LV BG UA PL", "Associate professor", r"\bdocent(?:ka|as|s)?\b|\bдоцент"),
+    ("SI HR RS BA ME MK BE", "Assistant professor", r"\bdocent\b|\bдоцент"),
+    ("FI", "Associate professor", r"\bdosentti\b|\byliopistonlehtori\b"),
+    ("IS", "Associate professor", r"\bdosent\b"),
+    ("EE", "Associate professor", r"\bdotsent\b"),
+    ("NL BE", "Assistant professor", r"\bud\s?[12]?\b"),
+    ("NL BE", "Associate professor", r"\buhd\s?[12]?\b"),
+    ("SE DK", "Associate professor", r"\b(?:universitets)?lektor\b"),
+    ("IS", "Assistant professor", r"\blektor\b"),
+    ("DK", "Assistant professor", r"\badjunkt\b"),
+    ("GB IE MT CY", "Assistant professor", r"\blecturer\b"),
+    ("GB IE MT CY SE FI DK IS", "Reader or senior lecturer", r"\bsenior lecturer\b"),
+    ("BE", "Associate professor", r"\bcharge(?:e)? de cours\b"),
+    ("CH BE LU", "Associate professor", r"\bprofesseure? associee?\b|\bprofesseure? extraordinaire\b"),
+    ("PL", "Associate professor", r"\bprof\.?\s+(?:u[a-z]{1,3}|p[a-z]{1,2}|agh|sgh|ue[a-z]?)\b"),
+    ("ES", "Assistant professor", r"\bprofes+or(?:a)? lector(?:a)?\b|\bprofesor(?:a)? adjunt[oa]\b"),
+    ("PT", "Assistant professor", r"\bprofessor(?:a)? adjunt[oa]\b"),
+    ("HU", "Assistant professor", r"\badjunktus\b"),
+]
 ROLE_REJECT_RX = re.compile(
-    r"post-?\s?doc|postdoctoral|\bph\.?\s?d\.?\s*(?:student|candidate|researcher|fellow)|\bdoctoral|\bdoktorand|"
+    r"post-?\s?do[ck]|postdoctoral|\bph\.?\s?d\.?\s*(?:student|candidate|researcher|fellow)|\bdoctoral|\bdoktorand|"
     r"\bpromovend|\bdoctorant|\bdottorand|\bdoctorand|\bdoktorant|\bpre-?doc|\bprae-?doc|\bpraedoc|"
     r"\bresearch (?:assistant|associate|fellow|scientist|staff|engineer|officer)|\bwissenschaftliche[rn]? mitarbeiter|"
     r"\bwiss\.\s*mitarbeiter|\bmitarbeiter(?:in)?\b|\buniversitatsassistent|\buniv\.?\s*-?\s*ass\b|"
-    r"\bprojektmitarbeit|\bstudent(?:ische[rn]?)? (?:assistant|hilfskraft)|\bhilfskraft|\bhiwi\b|\btutor|"
-    r"\bsecretar|\bsekretar|\bsegreteria|\bsecretariaat|\boffice (?:assistant|manager)|\bteam assistant|"
-    r"\bassistant to\b|\bpersonal assistant|\bproject assistant|\badministrat|\bverwaltung|\bcoordinat|"
-    r"\bkoordinat|\bmanager\b|\breferent(?:in)?\b|\btechnician|\btechniker|\blecturer\b|\blehrkraft|"
-    r"\bdozent(?:in)?\b|\bdocente\b|\bjunior teacher|\bteaching (?:assistant|associate)|\bricercat|"
-    r"\bassegnist|\bborsist|\bakademische[rn]? rat|\bhabilitand|\bscientific staff|\bmgr\b|\bm\.\s?sc\b|\bmsc\b|"
-    r"\bm\.\s?a\.|\bb\.\s?sc|\bstagiair|\bintern\b|\btrainee|\bgeschaftsfuhr|"
+    r"\bwissenschaftliche[rn]? assistent|\boberassistent|\bprojektmitarbeit|\bstudent(?:ische[rn]?)? (?:assistant|hilfskraft)|"
+    r"\bhilfskraft|\bhiwi\b|\btutor|\bsecretar|\bsekretar|\bsegreteria|\bsecretariaat|\boffice (?:assistant|manager)|"
+    r"\bteam assistant|\bassistant to\b|\bpersonal assistant|\bproject assistant|\badministrat|\bverwaltung|"
+    r"\bcoordinat|\bkoordinat|\bmanager\b|\breferent(?:in)?\b|\btechnician|\btechniker|\blecturer\b|\blehrkraft|"
+    r"\bdozent(?:in)?\b|\bdocente\b|\bjunior teacher|\bteaching (?:assistant|associate|fellow)|\bricercat|"
+    r"\bassegnist|\bborsist|\bakademische[rn]? (?:ober)?ra(?:t|tin)\b|\bakad\.\s*(?:ober)?rat|\bstudienrat|\bhabilitand|"
+    r"\bscientific staff|\bsenior (?:scientist|researcher|research fellow)|\bstaff scientist|\bmgr\b|\bm\.\s?sc\b|"
+    r"\bmsc\b|\bm\.\s?a\.|\bb\.\s?sc|\bstagiair|\bintern\b|\btrainee|\bgeschaftsfuhr|"
     r"\b(?:managing|administrative|executive|finance|financial|operations|communications?|programme|program|"
     r"marketing|technical|kaufmannische[rn]?) director|\bdirector of (?:studies|communications?|finance|"
     r"operations|marketing|administration|programmes?|programs?|admissions)")
-DOCENT_KEEP_COUNTRIES = {"SE", "FI", "CZ", "SK", "DK", "NO", "EE", "IS"}
+# the academic part of those: a head or group-leader role named after it, in the same title, still counts
+ACADEMIC_REJECT_RX = re.compile(r"post-?\s?do[ck]|postdoctoral|\bresearch (?:associate|fellow|scientist)|"
+                                r"\bwissenschaftliche[rn]? mitarbeiter|\bwiss\.\s*mitarbeiter|\bmitarbeiter(?:in)?\b|"
+                                r"\blecturer\b|\bdozent|\bdocente\b|\bricercat|\bsenior (?:scientist|researcher|research "
+                                r"fellow)|\bstaff scientist|\bakademische|\bhabilitand|\bscientific staff|\bassegnist")
+# Reject rules whose meaning depends on the country: (countries, rule, why)
+COUNTRY_REJECT = [
+    ("NL", r"\bdocent(?:e)?\b|\blector\b", "a teaching post (docent, lector)"),
+    ("BE", r"\blector\b|\bpraktijkassistent", "a teaching post (lector)"),
+    ("DE AT CH LI LU PL CZ SK HU EE LV LT", r"\blektor(?:in|ka|s|ius)?\b", "a language teacher (lektor)"),
+    ("DE AT CH LI LU NL IT", r"\bsenior lecturer\b", "a teaching post (senior lecturer)"),
+    ("NO", r"\b(?:universitets|forste)?lektor\b|\bdosent\b|\bstipendiat", "a teaching post or a PhD fellowship"),
+    ("PL", r"\badiunkt\b|\basystent\b|\bstarszy wykladowca|\bwykladowca", "adiunkt, assistant or lecturer without "
+                                                                          "habilitation (supervises with dr hab. only)"),
+    ("SE", r"\badjunkt\b|\bdoktorand", "a teaching post (adjunkt)"),
+    ("FR", r"\bmaitre(?:sse)? de conferences?\b|\bmcf\b|\bmcu-?ph\b|\bprofesseure? associee?\b|\bpast\b|"
+           r"\bcharge(?:e)? de cours\b|\bater\b|\battache temporaire", "maître de conférences without HDR or a "
+                                                                      "teaching post (co-supervises only)"),
+    ("FR BE CH LU", r"\bcharge(?:e)? de recherches?\b|\bingenieure? (?:de recherche|d'etudes)",
+     "chargé de recherche or research engineer (supervises only with an HDR or as team leader)"),
+    ("ES", r"\bprofes+or(?:a)? asociad[oa]\b|\bprofessor(?:a)? associa(?:t|da)\b|\bprofesor(?:a)? colaborador|"
+           r"\bprofesor(?:a)? sustitut|\bprofesor(?:a)? interin|\bprofesor(?:a)? ayudante\b(?! doctor)|"
+           r"\binvestigador(?:a)? (?:predoctoral|postdoctoral|en formacion|junior)|\bbecari[oa]|"
+           r"\bpersonal investigador en formacion|\bjuan de la cierva", "a part-time, temporary or training post"),
+    ("PT", r"\bassistente\b|\bbolseir[oa]|\bbolsista|\bdoutorand|\bpos-?\s?doc|\binvestigador(?:a)? junior",
+     "an assistant, grant holder or junior post"),
+    ("IT", r"\brtd[- ]?a\b|\bricercat(?:ore|rice) a tempo determinato (?:di )?tipo a\b|\bjunior assistant professor|"
+           r"\bcultore della materia|\btecnic[oa]\b", "a fixed-term researcher (RTD-A) or support post"),
+    ("CZ SK", r"\bodborn[ay] asistent|\basistent(?:ka)?\b|\bvedeck[ay] pracovn", "an assistant or researcher post"),
+    ("HU", r"\btanarseged|\btudomanyos (?:segedmunkatars|munkatars)|\bmesteroktato", "an assistant or researcher post"),
+    ("RO", r"\blector universitar|\basistent universitar", "a lecturer or assistant post"),
+    ("BG MK RS UA", r"\bглавен асистент|\bасистент|\bстарши преподавател|\bстарший викладач|\bвикладач|"
+                    r"\bпреподавател|\bдокторант|\bаспирант", "an assistant, lecturer or doctoral post"),
+    ("TR", r"\bogr\.?\s*gor|\bars\.?\s*gor|\bogretim gorevlisi|\barastirma gorevlisi", "a lecturer or research "
+                                                                                       "assistant post"),
+    ("GR CY", r"\bλεκτορ", "a lecturer post"),
+    ("FI", r"\btutkijatohtori|\bvaitoskirjatutkija|\btohtorikoulutettava|\byliopisto-opettaja|\blehtori\b",
+     "a postdoc, doctoral or teaching post"),
+    ("DK", r"\bph\.?\s?d\.?-?\s?studerende|\bvidenskabelig assistent|\bundervisningsassistent", "a doctoral or "
+                                                                                             "assistant post"),
+    ("IS", r"\bnydoktor|\bdoktorsnemi|\bstundakennari", "a postdoc, doctoral or teaching post"),
+    ("EE", r"\bjareldoktor|\bnooremteadur", "a postdoc or junior researcher post"),
+    ("LV LT", r"\blektors\b|\blektorius\b|\basistent(?:as|s)\b", "a lecturer or assistant post"),
+]
+# For the README and the report: per language, which ranks count (able to supervise) and which do not
+RANK_TABLE = [
+    ("English", "professor, associate and assistant professor, reader, senior lecturer and lecturer (UK, Ireland, "
+                "Malta, Cyprus), chair, head of institute or department, group leader, PI, director of research",
+     "postdocs, research fellows and scientists, senior researchers, teaching fellows, lecturers outside the UK "
+     "and Ireland, visiting, adjunct, honorary, emeritus, professors of practice"),
+    ("German", "Univ.-Prof., Professor(in), W3, W2, apl. Prof., Jun.-Prof., W1, Tenure-Track- and Assistenzprofessur, "
+               "assoz. Prof., ao. Univ.-Prof., PD, Priv.-Doz., Dr. habil., Lehrstuhlinhaber(in), Institutsleiter(in), "
+               "(Nachwuchs-)Gruppenleiter(in), Arbeitsgruppenleiter(in), Chefarzt/-ärztin",
+     "wissenschaftliche(r) Mitarbeiter(in), Akademische(r) (Ober-)Rat/Rätin, Lehrkraft, Dozent(in), Lektor(in), "
+     "Senior Lecturer, Oberassistent(in), Universitätsassistent(in), Honorar-, Gast-, Senior- and "
+     "Vertretungsprofessur, emeritus"),
+    ("Dutch", "hoogleraar (also bijzonder), universitair hoofddocent (UHD), universitair docent (UD), docent in "
+              "Belgium (the first permanent rank), afdelingshoofd, groepsleider",
+     "docent and lector in the Netherlands (teaching posts), onderzoeker, postdoc, promovendus, gastmedewerker, "
+     "emeritus"),
+    ("French", "professeur des universités, professeur (ordinaire, associé and assistant in Switzerland and "
+               "Belgium), maître de conférences HDR, directeur de recherche, chargé de recherche with HDR or leading "
+               "a team, chargé de cours in Belgium, privat-docent, chef d'équipe, directeur d'unité",
+     "maître de conférences without HDR and chargé de recherche not leading a team (co-supervisors only), "
+     "professeur associé in France (part-time), chargé de cours in France, ATER, ingénieur de recherche, "
+     "doctorant, post-doctorant, émérite, invité"),
+    ("Italian", "professore/professoressa ordinario/a, associato/a, ricercatore a tempo determinato tipo B (RTD-B), "
+                "ricercatore in tenure track (RTT), ricercatore a tempo indeterminato, professore aggregato, "
+                "direttore, responsabile scientifico",
+     "RTD-A, assegnista, borsista, dottorando, professore/docente a contratto, cultore della materia, tecnico, "
+     "emerito"),
+    ("Spanish and Catalan", "catedrático/a, profesor/a titular, contratado/a doctor/a, permanente laboral, "
+                            "agregado/a, ayudante doctor/a, lector/a (Catalonia), investigador/a principal, "
+                            "profesor/a de investigación, investigador/a científico/a, Ramón y Cajal",
+     "profesor/a asociado/a (part-time), colaborador/a, sustituto/a, interino/a, ayudante without doctorate, "
+     "investigador/a predoctoral or postdoctoral, becario/a, Juan de la Cierva, emérito/a, visitante"),
+    ("Portuguese", "professor catedrático, associado, auxiliar, coordenador, adjunto, investigador coordenador, "
+                   "principal and auxiliar",
+     "assistente, bolseiro, doutorando, pós-doc, investigador júnior, professor convidado"),
+    ("Polish", "prof. dr hab., profesor, profesor uczelni (prof. ucz., prof. UW and similar), dr hab., kierownik "
+               "zakładu or katedry", "dr without habilitation (adiunkt), asystent, wykładowca, lektor, doktorant"),
+    ("Czech and Slovak", "prof., doc. (docent), vedoucí katedry", "odborný asistent, asistent, lektor, vědecký "
+                                                                   "pracovník, doktorand"),
+    ("Swedish", "professor, biträdande professor, universitetslektor, lektor, docent, forskarassistent, prefekt, "
+                "forskargruppsledare", "adjunkt, postdoktor, doktorand, adjungerad, gästprofessor, emeritus"),
+    ("Danish", "professor (also MSO), lektor, adjunkt, institutleder, forskningsleder, gruppeleder",
+     "postdoc, ph.d.-studerende, videnskabelig assistent, undervisningsassistent"),
+    ("Norwegian", "professor, førsteamanuensis, instituttleder, gruppeleder",
+     "universitetslektor, førstelektor, dosent (teaching posts), stipendiat, postdoktor, professor II"),
+    ("Finnish", "professori, apulaisprofessori, yliopistonlehtori, dosentti, akatemiatutkija, tutkimusjohtaja, "
+                "ryhmänjohtaja", "tutkijatohtori, väitöskirjatutkija, yliopisto-opettaja, lehtori"),
+    ("Icelandic and Estonian", "prófessor, dósent, lektor (Iceland); professor, kaasprofessor, dotsent (Estonia)",
+     "nýdoktor, doktorsnemi, stundakennari; järeldoktor, nooremteadur, lektor (Estonia)"),
+    ("Other languages", "full, associate and assistant professor ranks (redni, izredni profesor and docent; "
+                        "egyetemi tanár, docens and adjunktus; profesor and conferențiar universitar; Prof. Dr., "
+                        "Doç. Dr. and Dr. Öğr. Üyesi; καθηγητής, αναπληρωτής and επίκουρος καθηγητής; професор and "
+                        "доцент), conducător de doctorat",
+     "asistent, lektor, lector universitar, Öğr. Gör., Arş. Gör., λέκτορας, асистент, викладач, tanársegéd"),
+]
 PLAIN_DIRECTOR_RX = re.compile(r"\bdirector\b|\bdirektor(?:in)?\b|\bdirecteur\b|\bdirectrice\b|\bdirettore\b|"
-                               r"\bdirectora?\b|\bdyrektor\b|\bleiter(?:in)?\b|\bhead\b")
-ORG_RX = re.compile(r"(?:\(|,|;|\bat\b|\bbei\b|\ban der\b|\bvon der\b|\bfrom\b|\bnow\b|\bjetzt\b|-)\s*(?:the\s+)?"
+                               r"\bdirectora?\b|\bdyrektor\b|\bleiter(?:in)?\b|\bhead\b|\bδιευθυντ")
+ORG_RX = re.compile(r"(?:\(|,|;|\bat\b|\bbei\b|\ban der\b|\bvon der\b|\bfrom\b|\bnow\b|\bjetzt\b|-|@)\s*(?:the\s+)?"
                     r"[^,;()|]{0,60}?(?:\buniversity|\buniversitat|\buniversiteit|\buniversita\b|\buniversite\b|"
                     r"\buniversidad|\buniwersytet|\bcollege\b|\bbusiness school|\bschool of\b|\bgmbh\b|\bag\b|"
                     r"\bltd\b|\binc\b|\bconsulting|\bmckinsey|\bcompany\b|\bhochschule\b|\bpolitecnico|"
@@ -340,14 +494,17 @@ ORG_RX = re.compile(r"(?:\(|,|;|\bat\b|\bbei\b|\ban der\b|\bvon der\b|\bfrom\b|\
 # section headings: which group of people follows
 GROUP_STATUS_RX = re.compile(r"alumn|\bformer|ehemalig|emerit|visiting|guest|\bgast|adjunct|honorary|honorar|"
                              r"in memoriam|retired|pension|lehrbeauftragt|external|\bextern\b|associate members|"
-                             r"affiliated|oud-?medewerk|\bbyli\b|previous members|past members")
+                             r"\bassociated\b|affiliated|oud-?medewerk|\bbyli\b|previous members|past members|"
+                             r"advisory board|\bbeirat\b|board of trustees|kuratorium|scientific board|"
+                             r"comitato scientifico|conseil scientifique|raad van advies|research seminars?\b|"
+                             r"\bspeakers?\b|\bkeynote|gastvortr|students of\b|former students")
 GROUP_ROLE_RX = re.compile(r"\bph\.?\s?d|doctoral|doktorand|promovend|dottorand|doctorant|doktorant|pre-?doc|"
                            r"praedoc|post-?doc|^researchers?$|^(?:our )?researchers?\b|research (?:staff|associates|"
                            r"assistants|fellows)|scientific staff|wissenschaftliche|mitarbeiter|mitarbeitende|"
                            r"staff members|administration|administrative|verwaltung|secretar|sekretariat|segreteria|"
                            r"\boffice\b|student(?:ische)? (?:assistants|hilfskr)|hilfskr|tutor|technical staff|"
                            r"support staff|team assistan|non-academic|dottorandi|assegnisti|borsisti|doktoranci|"
-                           r"promovendi|ondersteunend|lecturers|lehrbeauftragte|teaching staff")
+                           r"promovendi|ondersteunend|lecturers|lehrbeauftragte|teaching staff|\bstudents\b")
 GROUP_KEEP_RX = re.compile(r"professor|professur|hoogleraren|professori|profesores|professeurs|profesorowie|"
                            r"profesorzy|chair ?holders?|lehrstuhlinhaber|principal investigators|group leaders|"
                            r"\bpis\b|\bleitung\b|heads of|directors\b|direction\b")
@@ -362,58 +519,99 @@ DATE_START_RX = re.compile(r"^\s*(?:\d{1,2}[./]\s?\d{1,2}[./]\s?\d{2,4}|\d{4}-\d
                            r"dic|maa|mrt|kwi|cze|lip|sie|wrz|paz|lis|gru)\w*\.?\s+\d{4})")
 
 
+def _in(countries: str, cc: str) -> bool:
+    return (cc or "").upper() in countries.split()
+
+
 def _rules(cc: str) -> list[tuple[str, re.Pattern]]:
-    out = []
-    for cls, rule in KEEP_RULES:
-        if cls == "Associate professor" and cc not in DOCENT_KEEP_COUNTRIES:
-            rule = rule.replace(r"|\bdocent\b", "")
-        out.append((cls, re.compile(rule)))
+    by_class = {c: [r] for c, r in KEEP_RULES}
+    for countries, cls, rule in COUNTRY_KEEP:
+        if _in(countries, cc):
+            by_class[cls].append(rule)
+    return [(c, re.compile("|".join(by_class[c]))) for c in CLASS_ORDER]
+
+
+def _rejects(cc: str) -> list[tuple[re.Pattern, str]]:
+    out = [(ROLE_REJECT_RX, "")]
+    for countries, rule, why in COUNTRY_REJECT:
+        if _in(countries, cc):
+            out.append((re.compile(rule), why))
     return out
 
 
-_RULE_CACHE: dict[str, list] = {}
+_RULE_CACHE: dict[str, tuple] = {}
 
 
 def keep_rules(cc: str):
     cc = (cc or "").upper()
     if cc not in _RULE_CACHE:
-        _RULE_CACHE[cc] = _rules(cc)
-    return _RULE_CACHE[cc]
+        _RULE_CACHE[cc] = (_rules(cc), _rejects(cc))
+    return _RULE_CACHE[cc][0]
 
 
-def keep_match(text: str, cc: str, category: str = "") -> tuple[str, int] | None:
-    """(class, position of the first keep word) or None. Text must be folded."""
+def reject_rules(cc: str):
+    keep_rules(cc)
+    return _RULE_CACHE[(cc or "").upper()][1]
+
+
+def keep_match(text: str, cc: str, category: str = "") -> tuple[str, int, int] | None:
+    """(class, start, end) of the first keep word, or None. Text must be folded."""
     best = None
     for cls, rx in keep_rules(cc):
         m = rx.search(text)
-        if m and (best is None or m.start() < best[1]):
-            best = (cls, m.start())
+        if m and (best is None or m.start() < best[1] or (m.start() == best[1] and m.end() > best[2])):
+            best = (cls, m.start(), m.end())
     if best is None and category != "University":
         m = PLAIN_DIRECTOR_RX.search(text)
         if m:
-            best = ("Chair or head", m.start())
+            best = ("Chair or head", m.start(), m.end())
     if best is None:
         return None
     for cls, rx in keep_rules(cc):      # the class: the most specific rule matching the decisive part
-        if rx.search(text[: best[1] + 60]):
-            return cls, best[1]
+        for m in rx.finditer(text[: best[1] + 60]):
+            if best[1] <= m.start() and m.end() <= best[2] and (m.start(), m.end()) != (best[1], best[2]):
+                continue                # a word inside the decisive one ("lecturer" in "senior lecturer")
+            return cls, best[1], best[2]
     return best
 
 
+def reject_match(text: str, cc: str) -> tuple[int, int, str] | None:
+    """(start, end, why) of the first role that is not a professor or PI, or None. Text must be folded."""
+    best = None
+    for rx, why in reject_rules(cc):
+        m = rx.search(text)
+        if m and (best is None or m.start() < best[0] or (m.start() == best[0] and m.end() > best[1])):
+            best = (m.start(), m.end(), why or "not a professor or PI (" + clean(m.group(0)) + ")")
+    return best
+
+
+LEAD_AFTER_RX = re.compile(r"(?:[,;|/&+]|\band|\bund|\ben|\bet|\be|\by|\boraz|\bi)\s*$")
+RANK_CLASSES = {"Professor", "Associate professor", "Assistant professor", "Junior professor"}
+
+
 def classify(text: str, cc: str = "", category: str = "") -> tuple[str, str] | None:
-    """('keep', class) / ('reject', why) / None for one title text. Whichever comes first decides; a status
-    word (emeritus, visiting, honorary, ...) always rejects."""
+    """('keep', class) / ('reject', why) / None for one title text. Whichever comes first decides (at the same
+    place the longer words decide: "profesor asociado" is not "profesor"); a status word (emeritus, visiting,
+    honorary, ...) always rejects. A head or group-leader role named after an academic rank that does not count
+    ("Senior Researcher, Head of Group") still counts."""
     t = fold(text)
     if not t.strip():
         return None
     if STATUS_RX.search(t):
         return "reject", "status (emeritus, visiting, guest, adjunct, honorary or former)"
     k = keep_match(t, cc, category)
-    r = ROLE_REJECT_RX.search(t)
-    if k and (r is None or k[1] <= r.start()):
+    r = reject_match(t, cc)
+    if k and (r is None or k[1] < r[0] or (k[1] == r[0] and k[2] - k[1] >= r[1] - r[0])):
         return "keep", k[0]
     if r:
-        return "reject", "not a professor or PI (" + clean(r.group(0)) + ")"
+        rest = t[r[1]:r[1] + 160]      # a second role in the same title: "Coordinator ..., Assistant Professor"
+        k2 = keep_match(rest, cc, category)
+        if k2 and LEAD_AFTER_RX.search(rest[:k2[1]]) and reject_match(rest[:k2[1]], cc) is None:
+            word = rest[k2[1]:k2[2]]
+            if (k2[0] in RANK_CLASSES and not re.search(r"professur|professorship|chair|lehrstuhl", word)) or \
+                    (k2[0] in LEAD_CLASSES and ACADEMIC_REJECT_RX.match(t, r[0])):
+                return "keep", k2[0]
+        return "reject", r[2]
     return None
 
 
@@ -508,6 +706,16 @@ class FieldTerms:
             self._nav = out
         return self._nav
 
+    def partial_hit(self, text: str) -> bool:
+        """A distinctive word of a main term ('medieval', 'entrepreneurial', 'innovation') in the text: enough
+        on a page you chose whose own heading names the field ("Medieval Culture" on "Staff - Medieval history")."""
+        t = fold(text or "")
+        if not t.strip():
+            return False
+        broad = ("histor", "geschic", "storia", "histoir", "dejin", "dzieje", "studie", "scienc", "wissensch")
+        return any(w == 3 and rx.search(t) for rx, w in self.nav_tokens()
+                   if not re.sub(r"[^a-z]", "", rx.pattern).startswith(broad))
+
     def all_labels(self) -> list[str]:
         return [x[0] for x in self.strong] + [x[0] for x in self.weak]
 
@@ -590,6 +798,8 @@ chairman chairwoman founder ceo cto cfo board committee council senate award pri
 medieval middle ages mittelalter storia medievale historia sredniowiecza
 alumni former ehemalige new affiliation open position positions vacancy vacancies apply
 habil hab habilitated habilitation ph phil rer nat pol oec jur med iur lic llm ll mgr inz doc doz priv apl jun
+tutor tutorin tutoren hiwi praedoc predoc doktorand doktorandin promovendus promovenda researcher scientist fellow
+intern trainee technician mitarbeiter mitarbeiterin sekretariat sekretarin assistent assistentin
 """.split())
 NOUN_SUFFIX_RX = re.compile(r"(?:ung|ungen|schaft|schaften|heit|keit|ismus|ologie|ologies?|ische[nrs]?|"
                             r"liche[nrs]?|ial|ive|tion|tionen|tions|ment|ments|ship|ships|ogy|ics|ness|ities|ical|"
@@ -602,8 +812,9 @@ TITLE_TOKEN = (r"(?:o\.\s?univ\.?\s?-?\s?prof(?:essor(?:in)?)?\.?|a\.?\s?o\.\s?u
                r"hon\.?\s?-?\s?prof\.?|assoc\.?\s?prof\.?|assoz\.?\s?prof\.?|asst\.?\s?prof\.?|ass\.?\s?-?\s?prof\.?|"
                r"associate\s+professor|assistant\s+professor|full\s+professor|prof\.?\s?ucz\.?|"
                r"prof(?:essor(?:in)?|esseure?|essore|essoressa|esor(?:ka)?|\.ssa)?\.?|priv\.?\s?-?\s?doz\.?|"
-               r"privatdozent(?:in)?|pd|dr\s+hab\.?|dr\.?(?:-ing\.?)?|hab\.|habil\.?|h\.\s?c\.(?:\s?mult\.)?|"
-               r"mult\.|rer\.\s?\w+\.|phil\.|med\.|jur\.|oec\.|ing\.|dipl\.?\s?-?\s?[\w.]*|"
+               r"privatdozent(?:in)?|pd|dr\s+hab\.?|dr\.?(?:-ing\.?)?|(?:mu|ph|rn|ju|paed|th|pharm|mv)dr\.|do[cç]\.|"
+               r"univ\.?\s?-?\s?doz\.?|hab\.|habil\.?|h\.\s?c\.(?:\s?mult\.)?|"
+               r"mult\.|rer\.\s?\w+\.|phil\.|med\.|jur\.|iur\.?|oec\.|ing\.|dipl\.?\s?-?\s?[\w.]*|"
                r"mag\.?(?:a\.?)?(?:\s?\(fh\))?|mgr\.?(?:\s?in[zż]\.?)?|in[zż]\.|ir\.|drs\.|mr\.?|mrs\.?|ms\.?|"
                r"dott\.(?:ssa)?|dott\.ssa|sir|dame|ph\.?\s?d\.?|m\.?\s?sc\.?|mba|m\.\s?a\.|sr\.|dra?\.)")
 PREFIX_RX = re.compile(r"(?:(?<![^\W_])" + TITLE_TOKEN + r"[\s,]*)+$", re.I)
@@ -635,8 +846,8 @@ def find_names(line: str, stop: set[str], stems: tuple = ()) -> list[tuple[int, 
         words = last.split()
         if not all(_is_cap(w) or w.lower() in PARTICLES for w in words) or not _is_cap(first):
             continue
-        if any(fold(w).strip(".") in stop for w in words + ([] if initials else [first])) or \
-                any(not _token_ok(w) for w in words):
+        if any(fold(w).strip(".") in stop and fold(w).strip(".") not in PARTICLES for w in words + ([] if initials else [first])) \
+                or any(not _token_ok(w) for w in words):
             continue
         if any(NOUN_SUFFIX_RX.search(fold(w)) and len(w) > 6 for w in words):
             continue
@@ -673,7 +884,8 @@ def find_names(line: str, stop: set[str], stems: tuple = ()) -> list[tuple[int, 
         for tok in seq:
             core = tok[2].rstrip(".")
             fc = fold(core)
-            if not tok[3] and (fc in stop or (stems and len(fc) >= 6 and fc.startswith(stems))):
+            particle = core.lower() in PARTICLES and not _is_cap(core)      # "van" in "Carine van Rhijn"
+            if not tok[3] and not particle and (fc in stop or (stems and len(fc) >= 6 and fc.startswith(stems))):
                 if part:
                     segments.append(part)
                 part = []
@@ -950,11 +1162,76 @@ show more mehr read profile contact kontakt homepage website office room phone e
 researcher emeritus univ ass assoc asst apl priv doz habil hab ucz uczelni vice president dean rector rektor
 prorektor dekan ordinario ordinaria associato associata ricercatore universites universitair hoofddocent docent
 group leader principal investigator team lab clinic klinik since seit visiting now currently
+staff people members persons personnel mitarbeiter mitarbeitende medewerkers personale persone docenti equipe
+membres pracownicy kadra email mail learn short biography instituts institutes instituut istituto instituto
+abteilung lehrstuhls zentrum zentrums center centre laboratory laboratoire labor gruppe arbeitsgruppe
+forschungsgruppe departments fakultat fakultaet fachbereich seminars unit units division section sezione afdeling
+vakgroep leerstoel katedra zaklad instytut ustav tanszek laitos
 """.split())
-UI_WORDS_RX = re.compile(r"\b(?:show more|read more|mehr erfahren|mehr|zum profil|profile|details)\b", re.I)
+UI_WORDS_RX = re.compile(r"\b(?:show more|read more|learn more|more info(?:rmation)?|mehr erfahren|mehr|zum profil|"
+                         r"zur person|profile|view profile|details|short biography|kurzbiographie|biography|bio|"
+                         r"curriculum vitae|cv|lebenslauf|vita|homepage|website|contact|kontakt|e-?mail|vcard|"
+                         r"lees meer|meer informatie|leggi di piu|scopri di piu|en savoir plus|voir le profil|"
+                         r"wiecej|leer mas|ver perfil|ler mais)\b", re.I)
 BRACKET_RX = re.compile(r"\(\s*(?P<t>(?:" + TITLE_TOKEN + r"\s*)+)(?P<n>[^\W\d_][^\W\d_'’-]+(?:[ -][^\W\d_][^\W\d_'’-]+){0,2})\s*\)", re.I)
 AFTER_OK_RX = re.compile(r"[ \t]*(?:[,:;|.–—\-/\n]|$)")
+# a label before the title in a profile header, a definition list or a table ("Position:", "Funktion", ...)
+LABEL_WORDS_RX = re.compile(
+    r"^(?:position|positions|current position|title|titles|job title|academic title|role|roles|function|funktion|"
+    r"funktionen|stellung|status|rank|positie|functie|functies|fonction|fonctions|statut|grade|titre|ruolo|qualifica|"
+    r"posizione|incarico|cargo|categoria|categoria profesional|puesto|stanowisko|stopien|tytul|pozice|funkce|"
+    r"beosztas|befattning|titel|stilling|tehtava|nimike|akademischer titel|amtsbezeichnung)\s*:?$")
+
+
+def label_value(text: str) -> str | None:
+    """'Position: Professor' -> 'Professor'; None when the text is not a label line."""
+    t = clean(text)
+    if ":" in t:
+        head, val = t.split(":", 1)
+        if LABEL_WORDS_RX.match(fold(head).strip()) and val.strip():
+            return val.strip()
+    return None
+
+
+def profile_header(blocks: list, i: int, cc: str, category: str, names_of, limit: int = 8):
+    """The title in a person's page header: the short lines after the heading with the name, also written as
+    'Position: Professor' or as a definition list ('Position' / 'Professor'). (decision, consumed, text)."""
+    k, looked = i + 1, 0
+    while k < len(blocks) and looked < limit:
+        nb = blocks[k]
+        t = nb.text.strip()
+        if nb.level and nb.level <= 3:
+            break                               # the next section of the page
+        if len(t) > 200 or (names_of(k) and not label_value(t)):
+            break
+        looked += 1
+        if not t or UI_WORDS_RX.fullmatch(t.rstrip(":").strip()) or len(t) < 3:
+            k += 1
+            continue
+        if LABEL_WORDS_RX.match(fold(t).strip()) and k + 1 < len(blocks):
+            val = blocks[k + 1].text
+            d = classify(val, cc, category)
+            if d:
+                return d, {k, k + 1}, val
+            k += 2
+            continue
+        val = label_value(t) or t
+        d = classify(val, cc, category)
+        if d:
+            return d, {k}, val
+        k += 1
+    return None, set(), ""
 HOME_PATH_RX = re.compile(r"^/?(?:(?:[a-z]{2}(?:[-_][a-z]{2})?)(?:\.html?|/)?)?(?:index\.(?:html?|php))?$", re.I)
+
+
+def strip_titles(text: str, cc: str = "") -> str:
+    """The text without its title, rank and role words (folded): what is left names the person's topic."""
+    t = fold(text)
+    for _, rx in keep_rules(cc):
+        t = rx.sub(" ", t)
+    for rx, _ in reject_rules(cc):
+        t = rx.sub(" ", t)
+    return STATUS_RX.sub(" ", PREFIX_RX.sub(" ", t))
 
 
 def topic_words(text: str) -> list[str]:
@@ -966,11 +1243,14 @@ def is_homepage(url: str) -> bool:
     return bool(HOME_PATH_RX.match(urlsplit(url).path or "/"))
 
 
-def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, external: bool = False) -> tuple[list[Hit], int]:
+def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, external: bool = False,
+                   pasted: bool = False, untitled: list | None = None) -> tuple[list[Hit], int]:
     """People with a professor or PI title on one page, and the number of person entries seen (kept or not).
     Each kept person carries field_ok: the field's terms are in the person's own line or block (chair, group,
-    the text next to the name), or, when that text names no topic at all, in the person's unit heading."""
-    if is_homepage(page.url):
+    the text next to the name), or, when that text names no topic at all, in the person's unit heading.
+    pasted: a page the user chose as the field's people page; a person whose own line names no topic counts as
+    the field's. untitled: gets (name, block index) of the people listed without any title."""
+    if is_homepage(page.url) and not pasted:
         return [], 0                        # a homepage shows news and events, not the people of a unit
     cc, category = inst.country, inst.category
     stop = NAME_STOP | inst.stop_words | {fold(t) for label in terms.all_labels() for t in re.findall(r"[^\W\d_]+", label)
@@ -980,7 +1260,7 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
     ident = identity_tokens(inst)
     known = list(getattr(inst, "known", []) or [])
     path_text = fold(unquote(urlsplit(page.url).path)).replace("-", " ").replace("_", " ").replace("/", " ")
-    is_people_page = bool(people_rx.search(path_text) or people_rx.search(fold(page.title + " " + page.h1)))
+    is_people_page = pasted or bool(people_rx.search(path_text) or people_rx.search(fold(page.title + " " + page.h1)))
     page_unit = clean(page.h1 or page.title)[:150]
     unit_terms = terms.relevant(page.title + " " + page.h1)[0]
     hits: list[Hit] = []
@@ -990,6 +1270,7 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
     consumed: set[int] = set()
     blocks = page.blocks
     names_in = [None] * len(blocks)
+    decided: list[str] = []
 
     def names_of(i):
         if names_in[i] is None:
@@ -1063,10 +1344,14 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
             pm = PREFIX_RX.search(before)
             pre = before[pm.start():] if pm else ""
             label = before[: pm.start()] if pm else before
-            label = label if re.search(r"[:–-]\s*$", label) and len(label) <= 60 else ""
+            label = label if re.search(r"[:–|-]\s*$", label) and len(label) <= 60 else ""
             after = text[e:nxt][:160]
-            if not name_note and re.match(r"\s*\(\s*" + TITLE_TOKEN, after, re.I):
+            if not name_note and BRACKET_RX.match(after.lstrip()):
                 continue                    # "Big Data (Prof. X)": a chair or course name, not a person
+            line_end = text.find("\n", e)
+            line_end = len(text) if line_end < 0 else line_end
+            titled_next = next((s2 for s2, *_ in names[j + 1:] if PREFIX_RX.search(text[max(e, s2 - 60):s2])), line_end)
+            rest_of_line = text[e:min(line_end, titled_next)][:200]    # up to the next person with a title
             after_ok = bool(AFTER_OK_RX.match(after)) or bool(name_note)
             how, decision, written = "", None, ""
             if section and section[0] == "status":
@@ -1084,24 +1369,32 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
                     if d:
                         decision, how, written = d, where, part
             nexttext = ""
+            if decision is None and len(names) == 1 and (b.level == 1 or (b.level == 2 and not page.h1)):
+                d, used, wtxt = profile_header(blocks, i, cc, category, names_of)
+                if d:                                   # a person's page: the title under the name
+                    decision, how, written = d, "profile header", wtxt
+                    consumed.update(used)
             if len(names) == 1:
-                for k in (i + 1, i + 2):
+                for k in (i + 1, i + 2, i + 3):
                     if k >= len(blocks) or k in consumed:
                         break
                     nb = blocks[k]
                     if len(nb.text) > 200 or (nb.level and nb.level < 7):
                         break
-                    if UI_WORDS_RX.fullmatch(nb.text.strip()):
-                        continue
+                    if UI_WORDS_RX.fullmatch(nb.text.strip().rstrip(":").strip()) or \
+                            (decision is None and LABEL_WORDS_RX.match(fold(nb.text).strip())):
+                        continue                # "Position:" over the title (a definition list)
                     nb_names = names_of(k)
-                    if any(PREFIX_RX.search(nb.text[max(0, s2 - 60):s2]) for s2, *_ in nb_names):
-                        break                   # the next person's entry
+                    if any(PREFIX_RX.search(nb.text[max(0, s2 - 60):s2]) for s2, *_ in nb_names) or \
+                            (nb_names and b.tag == "tr" and nb.tag == "tr"):
+                        break                   # the next person's entry (a title before the name, a table row)
                     if decision is None:
                         if nb_names:
                             break
-                        d = classify(nb.text, cc, category)
+                        val = label_value(nb.text) or nb.text
+                        d = classify(val, cc, category)
                         if d:
-                            decision, how, written = d, "next line", nb.text
+                            decision, how, written = d, "next line", val
                             consumed.add(k)
                             nexttext = nb.text
                         break
@@ -1129,6 +1422,12 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
                     decision = ("keep", "Professor")
                     written = "(listed under '" + clean(section[2])[:60] + "')"
                 how = "section"
+            if decision is not None:
+                decided.append(name)
+            elif untitled is not None and _plausible_name(name) and not re.search(r"['’]s$", name) \
+                    and not (section and section[0] in ("status", "role", "skip")) and len(names) <= 2 \
+                    and len(clean(PREFIX_RX.sub(" ", text.replace(name, " ")))) <= 80:
+                untitled.append((name, i))      # listed without a title: its own page may say
             if decision is None or decision[0] != "keep":
                 continue
             if not name_note and (not _plausible_name(name) or re.search(r"['’]s$", name)):
@@ -1136,7 +1435,7 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
             if re.search(r"[„“\"«»].{30,}[“”\"«»]", text) and len(text) > 120:
                 continue                    # a quotation: the name is its source, not a list entry
             cls = decision[1]
-            tail = fold(after + " " + (written if how == "next line" else ""))
+            tail = fold(rest_of_line + " " + (written if how == "next line" else ""))
             if ORG_RX.search(tail[:160]) and not any(re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", tail)
                                                     for t in ident):
                 continue                        # another institution is named next to the person
@@ -1152,10 +1451,13 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
             own_hit, own_labels = terms.any_hit(own)
             if own_hit:
                 field_ok, flabels = True, own_labels
-            elif topic_words(own):
+            elif pasted and unit_terms and terms.partial_hit(own):
+                field_ok, flabels = True, []        # your page names the field; their line shares its words
+            elif topic_words(strip_titles(own, cc)):
                 field_ok, flabels = False, []       # the person's own line names another topic
             else:
                 field_ok, flabels = terms.any_hit(who_unit)
+                field_ok = field_ok or pasted       # a page you chose is your field's unit
             if how == "section":
                 conf = "medium" if is_people_page else "low"
             elif cls in WEAK_CLASSES or external:
@@ -1164,6 +1466,8 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
                 conf = "high"
             else:
                 conf = "medium"
+            if how in ("profile header", "next line", "line before") and pre and classify(pre, cc, category) is None:
+                pre = ""                        # "Dr." before "Assistant Professor" adds nothing
             title = clean(scrub((pre + " " + (written if written != pre else "")).strip()))
             title = title.strip(" ,;:|-–") or cls
             hits.append(Hit(name=name, title=title[:120], title_class=cls, confidence=conf, unit=clean(who_unit)[:120],
@@ -1179,8 +1483,12 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
         body = " ".join(b.text for b in blocks[:60])[:5000]
         ok, labels = terms.any_hit(body)
         for h in hits:
-            h.field_ok, h.field_terms = ok, labels[:6]
+            h.field_ok, h.field_terms = ok or pasted, labels[:6]
+            if pasted and not external and h.how != "section":
+                h.confidence = "high"           # the person's own page, on the institution's site
             h.unit = h.unit if h.unit and not same_person(h.unit, me) else clean(page.title)[:120]
+    if untitled is not None:
+        untitled[:] = [(n, k) for n, k in dict(untitled).items() if not any(same_person(n, d) for d in decided)]
     if entries >= 3 and not is_people_page:
         for h in hits:              # a list of several people is a people page
             if h.confidence == "medium" and h.how != "section" and h.title_class not in WEAK_CLASSES and not external:
@@ -1202,6 +1510,9 @@ learning artificial network networks markets market consumer production product 
 development history medieval modern early late ancient culture cultures society societies media communication
 education teaching learning program programme course courses seminar project projects thesis master bachelor
 summer school winter center centre office student students alumni career careers news events overview contact
+partner partners week weeks link links about campus campuses service services buddy hub living explore become useful
+women union opportunity opportunities ceremony graduation exchange certificate undergraduate graduate programs
+programmes admission admissions apply faq others search trigger quicklinks navigation menu home login portal
 """.split())
 
 
@@ -1445,6 +1756,8 @@ class Inst:
     network: str = ""
     parent: str = ""
     reason: str = ""                                    # why the web step could not reach the target
+    reason_code: str = ""                               # bot, script, portal, robots, nofield, few, notread, noweb
+    pasted: list = field(default_factory=list)          # pages read for you: (address, status, people kept, note)
     stop_words: set = field(default_factory=set)
     pages_read: int = 0
     pages_kept: int = 0
@@ -1458,7 +1771,7 @@ class Inst:
                 "openalex_ids": sorted(self.openalex_ids), "ror_id": self.ror_id, "works": self.works,
                 "active": self.active, "active_why": self.active_why, "pages_read": self.pages_read,
                 "pages_kept": self.pages_kept, "notes": self.notes, "read": self.read, "network": self.network,
-                "parent": self.parent, "reason": self.reason}
+                "parent": self.parent, "reason": self.reason, "reason_code": self.reason_code, "pasted": self.pasted}
 
 
 def category_of(category_col, ror_types, oa_type, name="") -> tuple[str, str]:
@@ -2124,10 +2437,173 @@ def search_links(inst: Inst, terms: FieldTerms, cfg: dict) -> dict:
     for lang in (local[:1] or ["en"]) + ["en"]:
         words += TITLE_WORDS.get(lang, [])
     words = list(dict.fromkeys(words))[:4]
-    q = f'site:{domain} "{term}" (' + " OR ".join(f'"{w}"' if " " in w else w for w in words) + ")"
+    where = f"site:{domain}" if domain else f'"{inst.name}"'
+    q = f'{where} "{term}" (' + " OR ".join(f'"{w}"' if " " in w else w for w in words) + ")"
     return {"query": q, "google": "https://www.google.com/search?q=" + quote_plus(q),
             "bing": "https://www.bing.com/search?q=" + quote_plus(q),
             "duckduckgo": "https://duckduckgo.com/?q=" + quote_plus(q)}
+
+
+# ----------------------------------------------------------------------------- why the tool stopped
+PORTAL_HOST_RX = re.compile(r"^(?:research|pure|portal|cris|researchportal|research-portal|research-information|"
+                            r"researchers|experts|scholars|forschung)\.|research-?portal|\.pure\.elsevier\.com$", re.I)
+# plain reason -> what you do next (Worklist, "What to do")
+REASONS = {
+    "bot": "Open the people page in your own browser, save it there (Ctrl+S) and write the file's name in 'Saved page "
+           "file'; the tool reads the saved file and makes no request to the site.",
+    "script": "Open the people page in your browser, wait until the list shows, save it (Ctrl+S) and write the file's "
+              "name in 'Saved page file'.",
+    "portal": "Paste the department's or chair's people page on the main site; or save the portal page in your browser "
+              "(Ctrl+S) and write the file's name in 'Saved page file'.",
+    "robots": "Save the people page in your browser (Ctrl+S) and write the file's name in 'Saved page file', or paste "
+              "another page of the same department.",
+    "nofield": "Open a search link, find the department's or chair's people page and paste its address.",
+    "few": "Open a search link, find the people page of the right department or chair and paste its address.",
+    "notread": "Paste the people page's address, or raise institutions_per_country in the settings and run again.",
+    "noweb": "Open a search link, find the institution's people page and paste its address.",
+    "pasted": "Check the pasted page: it may be the wrong page, or its people have no title next to their names "
+              "(paste their profile pages too).",
+}
+
+
+def stop_reason(inst: "Inst", res: "Crawl") -> tuple[str, str]:
+    """(code, one plain sentence): why the automatic step did not reach the target here."""
+    blocked = [n for n in res.notes if "bot protection" in n or "robots.txt not readable" in n]
+    portal = [n for n in blocked if PORTAL_HOST_RX.search(n.split(":", 1)[0].strip())]
+    main = [n for n in blocked if n not in portal]
+    portal_note = f"; the research portal {portal[0].split(':', 1)[0].strip()} answers programs with a bot check" \
+        if portal else ""
+    if res.reason:
+        return "noweb", res.reason[:1].upper() + res.reason[1:] + "."
+    if main and inst.pages_kept == 0:
+        return "bot", f"Bot check: {main[0].split(':', 1)[0].strip()} shows a challenge page to programs (not bypassed)."
+    if res.js_pages >= 2 and inst.pages_kept <= 1:
+        return "script", (f"Script-built staff lists: {res.js_pages} pages are filled in by JavaScript in the browser; "
+                          "the tool reads plain HTML only" + portal_note + ".")
+    if portal and not res.hits:
+        return "portal", f"Staff in a separate portal: {portal[0].split(':', 1)[0].strip()} answers programs with a bot check."
+    if res.robots_refused >= 3 and inst.pages_kept <= 1:
+        return "robots", f"Closed by robots.txt: {res.robots_refused} of the pages it wanted (often addresses with '?')."
+    if inst.pages_kept == 0:
+        return "nofield", f"No field unit found in {inst.pages_read} pages read" + portal_note + "."
+    return "few", (f"Field pages read ({inst.pages_kept} of {inst.pages_read}), but too few professors or PIs of your "
+                   "field on them" + portal_note + ".")
+
+
+def field_papers(inst: "Inst") -> int:
+    """Field works in the institution database, else the field papers of the finder's people there."""
+    if inst.works:
+        return int(inst.works)
+    return int(sum(float(r.get("field_works") or 0) for r in inst.finder_rows))
+
+
+# ------------------------------------------------------------------------------------ saved pages
+SAVED_FROM_RX = re.compile(r"<!--\s*saved from url=\(\d+\)\s*(\S+?)\s*-->", re.I)
+CANONICAL_RX = re.compile(r"<link[^>]+rel=[\"']canonical[\"'][^>]*>", re.I)
+OG_URL_RX = re.compile(r"<meta[^>]+property=[\"']og:url[\"'][^>]*>", re.I)
+HREF_RX = re.compile(r"(?:href|content)=[\"']([^\"']+)[\"']", re.I)
+SAVED_SUFFIXES = (".html", ".htm", ".mhtml", ".mht", ".xhtml")
+
+
+def _decode(data: bytes) -> str:
+    m = re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", data[:4000], re.I)
+    for enc in ([m.group(1).decode("ascii", "ignore")] if m else []) + ["utf-8", "cp1252"]:
+        try:
+            return data.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+def read_saved_file(path: Path) -> tuple[str, str]:
+    """(html, address it was saved from) of a page saved in a browser: .html / .htm ("Webpage, complete" or
+    "HTML only") or .mhtml ("Webpage, single file"). The address comes from the browser's "saved from url" note,
+    the MHTML header, the canonical link or og:url; '' when none is there."""
+    data = Path(path).read_bytes()
+    if Path(path).suffix.lower() in (".mhtml", ".mht") or b"mime-version" in data[:400].lower():
+        import email
+        msg = email.message_from_bytes(data)
+        url = re.sub(r"\s+", "", str(msg.get("Snapshot-Content-Location") or ""))
+        for part in msg.walk():
+            if part.get_content_type() == "text/html":
+                payload = part.get_payload(decode=True) or b""
+                cs = part.get_content_charset() or ""
+                try:
+                    html = payload.decode(cs) if cs else _decode(payload)
+                except (LookupError, UnicodeDecodeError):
+                    html = _decode(payload)
+                return html, url or re.sub(r"\s+", "", str(part.get("Content-Location") or ""))
+        return "", url
+    html = _decode(data)
+    head = html[:20000]
+    m = SAVED_FROM_RX.search(head)
+    if m and m.group(1).startswith("http"):
+        return html, m.group(1)
+    for rx in (CANONICAL_RX, OG_URL_RX):
+        t = rx.search(head)
+        if t:
+            h = HREF_RX.search(t.group(0))
+            if h and h.group(1).startswith("http"):
+                return html, h.group(1)
+    return html, ""
+
+
+def saved_files(target: Path) -> list[Path]:
+    target = Path(target)
+    if target.is_dir():
+        return sorted(p for p in target.rglob("*") if p.is_file() and p.suffix.lower() in SAVED_SUFFIXES
+                      and not any(part.endswith("_files") for part in p.relative_to(target).parts[:-1]))
+    return [target] if target.exists() else []
+
+
+NEXT_PAGE_RX = re.compile(r"^(?:[2-9]|next|next page|weiter|nachste|nachste seite|volgende|suivant|suivante|"
+                          r"successiva|successivo|siguiente|proxima|nastepna|dalej|seuraava|nasta|neste|naeste|"
+                          r"›|»|>|>>)$")
+
+
+def next_pages(page: Page, url: str, limit: int = 4) -> list[str]:
+    """The other pages of a list split into pages (2, 3, next ...) on the same site and path."""
+    base = urlsplit(url)
+    out = []
+    for link, anchor in page.links:
+        p = urlsplit(link)
+        if p.netloc != base.netloc or link == url or not NEXT_PAGE_RX.match(fold(anchor).strip()):
+            continue
+        same_path = p.path.rstrip("/") == base.path.rstrip("/")
+        paged = re.search(r"(?:^|/)(?:page|seite|pagina|strona|p)/\d+/?$", p.path) and \
+            p.path.startswith(base.path.rstrip("/"))
+        if (same_path and p.query) or paged:
+            if link not in out:
+                out.append(link)
+    return out[:limit]
+
+
+ANCHOR_EXTRA_OK = set("""prof dr phd msc ma mba dipl ing mag univ ass assoc apl jun pd priv doz hab habil mr mrs ms dott
+ssa rer pol nat oec phil med jur iur em drs ir mgr inz doc professor professorin""".split())
+
+
+def profile_links(page: Page, name: str, base_domains: set[str]) -> list[str]:
+    """Links on the page whose text is this person's name (titles aside) and whose address carries the family
+    name, on the institution's own site: the person's own page."""
+    toks = [t for t in name_tokens(name) if len(t) > 1]
+    if not toks:
+        return []
+    fam = toks[-1]
+    out = []
+    for link, anchor in page.links:
+        if not anchor or reg_domain(host_of(link)) not in base_domains or SKIP_EXT_RX.search(urlsplit(link).path):
+            continue
+        atoks = re.findall(r"[a-z]+", fold(anchor))
+        if not (toks[0] in atoks and fam in atoks):
+            continue
+        if [t for t in atoks if t not in toks and t not in PARTICLES and t not in ANCHOR_EXTRA_OK and len(t) > 1]:
+            continue                    # more words than the name: a heading or a sentence, not the person's link
+        path = re.sub(r"[^a-z]", "", fold(unquote(urlsplit(link).path + "?" + urlsplit(link).query)))
+        if fam[:6] not in path:
+            continue
+        if link.split("#")[0] != page.url:
+            out.append(link.split("#")[0])
+    return list(dict.fromkeys(out))[:2]
 
 
 # ----------------------------------------------------------------------------------------- run
@@ -2207,12 +2683,7 @@ class Runner:
                  f"({', '.join(self.terms.all_labels()[:8])}{' ...' if len(self.terms.all_labels()) > 8 else ''})")
         index = FinderIndex(rows, below)
         for inst in insts.values():
-            names = [r.get("name") or "" for r in inst.finder_rows]
-            for oid in inst.openalex_ids:
-                names += [r.get("name") or "" for r in index.below_by_inst.get(oid, [])]
-            inst.known = list(dict.fromkeys(n for n in names if n))
-            inst.unlisted = {n for n in names[len(inst.finder_rows):] if n} | \
-                {r.get("name") for r in inst.finder_rows if r.get("list_band") and r.get("name")}
+            self._set_known(inst, index)
         chosen = self._worklist(insts, only_institutions, ignore_targets)
         if estimate_only:
             pages = len(chosen) * int(self.opts["pages_per_institution"])
@@ -2260,7 +2731,9 @@ class Runner:
                 if cap and k >= cap:
                     i.notes.append(f"not read: beyond the {cap} most field-active "
                                    f"{'universities' if uni else 'institutes and hospitals'} of {cc} ({key})")
-                    i.reason = f"not read this run ({key})"
+                    i.reason = (f"Not read this run: beyond the {cap} most field-active "
+                                f"{'universities' if uni else 'institutes and hospitals'} of {cc}.")
+                    i.reason_code = "notread"
                     continue
                 chosen.append(i)
         maxn = int(self.opts["max_institutions"] or 0)
@@ -2293,20 +2766,7 @@ class Runner:
             inst.pages_kept = sum(1 for p in res.pages if p[2])
             inst.web_field_terms = res.field_seen
             inst.notes += res.notes
-            blocked = [n for n in res.notes if "bot protection" in n or "robots.txt not readable" in n]
-            if res.reason:
-                inst.reason = res.reason
-            elif blocked and inst.pages_kept == 0:
-                inst.reason = "the site answers with bot protection; open it in your own browser (" + blocked[0] + ")"
-            elif res.js_pages >= 2 and inst.pages_kept <= 1:
-                inst.reason = f"{res.js_pages} pages are built by JavaScript (staff lists); the tool reads plain HTML only"
-            elif res.robots_refused >= 3 and inst.pages_kept <= 1:
-                inst.reason = f"robots.txt closes {res.robots_refused} of the pages it wanted (often addresses with '?')"
-            elif inst.pages_kept == 0:
-                inst.reason = (f"no page with your field's terms in {inst.pages_read} pages read; the field's unit may sit "
-                               "deeper or on its own site")
-            else:
-                inst.reason = "pages with your field read, but too few professors or PIs of your field on them"
+            inst.reason_code, inst.reason = stop_reason(inst, res)
             inst.crawl_pages = res.pages
             with lock:
                 hits.extend(res.hits)
@@ -2339,12 +2799,14 @@ class Runner:
                 i.active, i.active_why = True, "field terms found on its website"
         return [h for h in hits if insts[h.institution_key].active]
 
-    def _field_filter(self, people: list[Person]) -> list[Person]:
+    def _field_filter(self, people: list[Person], pasted: bool = False) -> list[Person]:
         """A person is kept when the field shows next to them on a page (their own line, block or unit), or
-        when the finder holds them at this institution (their OpenAlex papers are in the field)."""
+        when the finder holds them at this institution (their OpenAlex papers are in the field). On pages you
+        pasted or saved, people below the finder's line count as held too."""
         kept, dropped = [], []
         for p in people:
-            if any(h.field_ok for h in p.hits) or p.finder_row is not None:
+            held = p.finder_row is not None or (pasted and p.reason.startswith("below the finder's line"))
+            if any(h.field_ok for h in p.hits) or held:
                 kept.append(p)
             else:
                 dropped.append(p)
@@ -2404,78 +2866,321 @@ class Runner:
             else:
                 p.outcome, p.reason = "not in OpenAlex", "no OpenAlex profile at this institution (new hire, or not in OpenAlex)"
 
-    # ---- the semi-manual part
-    def from_worklist(self, xlsx: Path) -> dict:
+    # ---- the semi-manual part: pages you pasted or saved
+    def _why_not(self, r: "Resp") -> str:
+        note = r.note or ""
+        if "bot protection" in note:
+            return ("Bot check: the site shows a challenge page to programs (not bypassed). Save the page in your browser "
+                    "(Ctrl+S) and write the file's name in 'Saved page file'.")
+        if "robots.txt does not allow" in note:
+            return ("Closed by robots.txt for this address. Save the page in your browser (Ctrl+S) and write the file's "
+                    "name in 'Saved page file'.")
+        if "robots.txt not readable" in note:
+            return ("The site's robots.txt cannot be read, so the site counts as closed. Save the page in your browser "
+                    "(Ctrl+S) instead.")
+        if "never read" in note:
+            return "Search engines, social and job sites are never read: paste the institution's own page."
+        if "offline" in note:
+            return "Offline: not in the cache."
+        if r.status == 0:
+            return "No answer from the site (" + (note or "network error") + "); try again later."
+        return f"HTTP {r.status}: check the address."
+
+    def read_pasted(self, inst: Inst, urls: list[str], deadline=None) -> list[Hit]:
+        """The pages you pasted for one institution, the next pages of a list split into pages, and the own
+        pages of people listed there without a title (their title is in the page header). robots.txt and the
+        2 s rate apply as everywhere; a page behind a bot check is not bypassed."""
+        hits: list[Hit] = []
+        people_rx = people_regex(inst.country)
+        left = [int(self.opts.get("profile_pages") or 0)]
+        todo = [(u, 0) for u in urls[:10]]
+        seen: set[str] = set()
+        while todo:
+            u, depth = todo.pop(0)
+            if u in seen:
+                continue
+            seen.add(u)
+            if deadline and time.time() > deadline:
+                inst.pasted.append((u, "not read", 0, "time limit (max_minutes)"))
+                continue
+            r = self.client.get(u)
+            if r.status != 200 or not r.text:
+                why = self._why_not(r)
+                inst.pasted.append((u, r.status, 0, why))
+                self.log(f"  {inst.name[:50]}: {u}: not read: {why}")
+                continue
+            page = parse_page(r.text, r.url or u)
+            if needs_script(r.text, page):
+                why = ("Script-built list: the page is filled in by JavaScript in the browser. Save it in your browser "
+                       "(Ctrl+S) once the list shows and write the file's name in 'Saved page file'.")
+                inst.pasted.append((u, 200, 0, why))
+                self.log(f"  {inst.name[:50]}: {u}: {why}")
+                continue
+            kind = page_kind(page)
+            if kind in ("news", "events", "job advert"):
+                inst.pasted.append((u, 200, 0, f"a {kind} page; not used"))
+                continue
+            here = reg_domain(host_of(r.url or u))
+            own = not inst.domains or here in set(inst.domains)
+            untitled: list = []
+            got, entries = extract_people(page, inst, self.terms, people_rx, external=not own, pasted=True,
+                                          untitled=untitled)
+            followed, tried = 0, 0
+            base = {here} | set(inst.domains)
+            for name, _ in untitled:
+                if left[0] <= 0 or (deadline and time.time() > deadline):
+                    break
+                if any(same_person(name, h.name) for h in got):
+                    continue
+                for link in profile_links(page, name, base):
+                    if link in seen or left[0] <= 0:
+                        continue
+                    seen.add(link)
+                    left[0] -= 1
+                    tried += 1
+                    pr = self.client.get(link)
+                    if pr.status != 200 or not pr.text:
+                        continue
+                    pp = parse_page(pr.text, pr.url or link)
+                    if needs_script(pr.text, pp):
+                        continue
+                    ph, _ = extract_people(pp, inst, self.terms, people_rx, external=not own, pasted=True)
+                    ph = [h for h in ph if same_person(h.name, name)]
+                    for h in ph:
+                        h.how = "own page (linked from your page)"
+                        h.confidence = "high" if own else "medium"
+                        h.unit = clean(page.h1 or page.title)[:120] if not h.unit or h.unit == clean(pp.title)[:120] else h.unit
+                    if ph:
+                        got += ph
+                        followed += 1
+                        break
+            hits += got
+            if depth == 0:
+                todo += [(n, 1) for n in next_pages(page, r.url or u)]
+            kept = len({name_key(h.name) for h in got})
+            note = f"{kept} people with a professor or PI title (of {entries} names)"
+            if followed or tried:
+                note += f"; {followed} titles from their own pages ({tried} read)"
+            if len(untitled) > followed:
+                note += f"; {len(untitled) - followed} listed without a title"
+            if not own:
+                note += "; on another site: confidence at most medium"
+            inst.pasted.append((u, 200, kept, note))
+            inst.read = True
+            inst.pages_read += 1
+            inst.pages_kept += 1
+            self.log(f"  {inst.name[:50]}: {u}: {note}")
+        return hits
+
+    def read_saved(self, inst: Inst, files: list[Path]) -> list[Hit]:
+        """Pages you saved in your browser (Ctrl+S), read from the files: no request to any site."""
+        hits: list[Hit] = []
+        people_rx = people_regex(inst.country)
+        for f in files:
+            try:
+                html, url = read_saved_file(f)
+            except OSError as exc:
+                inst.pasted.append((str(f), "saved file", 0, f"cannot open the file ({exc.__class__.__name__})"))
+                continue
+            if not html.strip():
+                inst.pasted.append((str(f), "saved file", 0, "no web page in the file"))
+                continue
+            if url and not inst.domains and host_of(url):
+                inst.domains = [reg_domain(host_of(url))]
+            page = parse_page(html, url or Path(f).resolve().as_uri())
+            if needs_script(html, page):
+                inst.pasted.append((str(f), "saved file", 0, "the file holds only the page frame: wait until the list "
+                                                             "shows in the browser, then save it again"))
+                continue
+            own = not url or not inst.domains or reg_domain(host_of(url)) in set(inst.domains)
+            untitled: list = []
+            got, entries = extract_people(page, inst, self.terms, people_rx, external=not own, pasted=True,
+                                          untitled=untitled)
+            for h in got:
+                h.how += " (saved page)"
+            kept = len({name_key(h.name) for h in got})
+            note = f"{kept} people with a professor or PI title (of {entries} names)"
+            if untitled:
+                note += (f"; {len(untitled)} listed without a title: save their own pages into the same folder and "
+                         "read the folder")
+            if url:
+                note += "; saved from " + url
+            inst.pasted.append((str(f), "saved file", kept, note))
+            inst.read = True
+            inst.pages_read += 1
+            inst.pages_kept += 1
+            hits += got
+            self.log(f"  {inst.name[:50]}: {Path(f).name}: {note}")
+        return hits
+
+    @staticmethod
+    def _set_known(inst: Inst, index: FinderIndex):
+        names = [r.get("name") or "" for r in inst.finder_rows]
+        for oid in inst.openalex_ids:
+            names += [r.get("name") or "" for r in index.below_by_inst.get(oid, [])]
+        inst.known = list(dict.fromkeys(n for n in names if n))
+        inst.unlisted = {n for n in names[len(inst.finder_rows):] if n} | \
+            {r.get("name") for r in inst.finder_rows if r.get("list_band") and r.get("name")}
+
+    @staticmethod
+    def _find_inst(insts: dict[str, Inst], key: str = "", name: str = "", country: str = "", urls=(),
+                   category: str = "", loose: bool = False) -> Inst:
+        """The institution of a worklist row or of saved pages: by its key (database, ROR or OpenAlex ID), its
+        name, or the address of its pages; a new one when none matches."""
+        cands = list(insts.values())
+        k = fold(key)
+        if k:
+            for i in cands:
+                if k in {fold(i.key), fold(i.ror_id)} | {fold(o) for o in i.openalex_ids}:
+                    return i
+        n = fold(name)
+        if n:
+            same = [i for i in cands if n == fold(i.name) and (not country or i.country == country)]
+            if not same and loose and len(n) >= 4:
+                same = [i for i in cands if (n in fold(i.name) or n in {fold(a) for a in re.split(r"[;,|\s]+", i.acronyms or "")})
+                        and (not country or i.country == country)]
+            if same:
+                return max(same, key=lambda i: (i.category == "University", i.works or 0, len(i.finder_rows)))
+        hosts = [reg_domain(host_of(u)) for u in urls if host_of(u)]
+        for h in hosts:
+            same = [i for i in cands if h in set(i.domains) and (not country or i.country == country)]
+            if same:
+                return max(same, key=lambda i: (i.category == "University", i.works or 0, len(i.finder_rows)))
+        tld = hosts[0].rsplit(".", 1)[-1].upper() if hosts else ""
+        cc = country or (tld if tld in COUNTRY_LANGUAGES else "")
+        cat = category if category in ("University", "Research institute", "Hospital", "Other") else \
+            category_of("", "", "", name)[0]
+        new_key = key or "pasted:" + (n or (hosts[0] if hosts else "?"))
+        inst = Inst(key=new_key, name=name or (hosts[0] if hosts else "?"), country=cc, category=cat,
+                    category_source="named by you", domains=hosts[:1])
+        inst.active, inst.active_why = True, "named by you (worklist or saved pages)"
+        inst.stop_words = {t for t in re.findall(r"[^\W\d_]+", fold(inst.name)) if len(t) >= 3}
+        insts[inst.key] = inst
+        return inst
+
+    def _finish_pasted(self, chosen: list[Inst], hits: list[Hit], index: FinderIndex, fpath, extra: dict | None = None) -> dict:
+        for inst in chosen:
+            if not any(p[2] for p in inst.pasted):
+                bad = [p[3] for p in inst.pasted if p[2] == 0]
+                inst.reason_code = "pasted"
+                inst.reason = ("Your pages: " + bad[0]) if bad else "Your pages: no professor or PI title found on them."
+            else:
+                inst.reason_code, inst.reason = "pasted", "Your pages were read; still below target."
+        insts = {i.key: i for i in chosen}
+        people = merge_hits(hits, insts)
+        self._match(people, index)
+        people = self._field_filter(people, pasted=True)
+        out = {"institutions": insts, "chosen": chosen, "people": people, "finder_path": fpath,
+               "countries": sorted({i.country for i in chosen if i.country}), "minutes": 0}
+        out.update(extra or {})
+        return out
+
+    def from_worklist(self, xlsx: Path, only=None) -> dict:
+        """Read the pages pasted (and the files saved) in a workbook's "Worklist (your turn)" sheet. The
+        workbook may come from this tool or be any workbook with that sheet and its columns; each row's
+        institution is found by its key, else by its name, else by the address of its pages."""
         from openpyxl import load_workbook
-        prev = json.loads(xlsx.with_suffix(".json").read_text(encoding="utf-8")) if xlsx.with_suffix(".json").exists() else {}
+        xlsx = Path(xlsx)
+        prev = {}
+        if xlsx.with_suffix(".json").exists():
+            try:
+                prev = json.loads(xlsx.with_suffix(".json").read_text(encoding="utf-8"))
+            except ValueError:
+                prev = {}
         book = load_workbook(xlsx, read_only=True, data_only=True)
         if "Worklist (your turn)" not in book.sheetnames:
             raise ValueError(f"{xlsx.name} has no sheet 'Worklist (your turn)'.")
-        ws = book["Worklist (your turn)"]
-        rows_iter = ws.iter_rows(values_only=True)
-        header = [clean(h) for h in next(rows_iter)]
+        it = book["Worklist (your turn)"].iter_rows(values_only=True)
+        header = [clean(str(h or "")).lower() for h in next(it)]
         col = {h: k for k, h in enumerate(header)}
-        kcol, pcol = col.get("Institution key"), col.get("Paste the right page address here")
-        if kcol is None or pcol is None:
-            raise ValueError("The worklist sheet is missing its 'Institution key' or paste column.")
-        pasted: dict[str, list[str]] = {}
-        for row in rows_iter:
-            key, cell = row[kcol], row[pcol]
-            urls = [u for u in re.split(r"[\s;,]+", str(cell or "")) if u.startswith(("http://", "https://"))]
-            if key and urls:
-                pasted.setdefault(str(key), []).extend(urls)
-        book.close()
-        finder_path = prev.get("finder_output") or None
-        rows, below, fpath = self.finder_output(finder_path)
-        insts = {}
-        for d in prev.get("institutions") or []:
-            inst = Inst(key=d["key"], name=d["name"], country=d["country"], category=d.get("category", "University"),
-                        category_source=d.get("category_source", ""), domains=d.get("domains") or [],
-                        homepage=d.get("homepage") or "", openalex_ids=set(d.get("openalex_ids") or []),
-                        ror_id=d.get("ror_id") or "", works=d.get("works"), active=d.get("active", True),
-                        active_why=d.get("active_why", ""))
-            inst.stop_words = {t for t in re.findall(r"[^\W\d_]+", fold(inst.name)) if len(t) >= 3}
-            insts[inst.key] = inst
-        for r in rows:
-            for inst in insts.values():
-                if r.get("institution_id") in inst.openalex_ids:
-                    inst.finder_rows.append(r)
-        for inst in insts.values():
-            inst.confirmed = [r for r in inst.finder_rows if is_confirmed(r, bool(self.opts.get("count_estimated_ranks")))]
-        self.log(f"Worklist: {sum(len(v) for v in pasted.values())} pasted addresses for {len(pasted)} institutions")
-        hits: list[Hit] = []
-        for key, urls in pasted.items():
-            inst = insts.get(key)
-            if inst is None:
-                self.log(f"  unknown institution key {key}; skipped")
+        if "paste the right page address here" not in col:
+            raise ValueError("The worklist sheet has no column 'Paste the right page address here'.")
+
+        def cell(row, *names):
+            for nm in names:
+                k = col.get(nm.lower())
+                if k is not None and k < len(row) and row[k] not in (None, ""):
+                    return row[k]
+            return ""
+        wanted = []
+        for row in it:
+            urls = [u for u in re.split(r"[\s;,]+", str(cell(row, "Paste the right page address here")))
+                    if u.startswith(("http://", "https://"))]
+            files = [x.strip().strip('"') for x in re.split(r"[;\n]+", str(cell(row, "Saved page file (Ctrl+S)",
+                                                                                  "Saved page file"))) if x.strip()]
+            if not urls and not files:
                 continue
-            people_rx = people_regex(inst.country)
-            for u in urls[:10]:
-                r = self.client.get(u)
-                if r.status != 200 or not r.text:
-                    inst.notes.append(f"pasted page not read: {u} ({r.note or r.status})")
-                    self.log(f"  {inst.name[:50]}: {u} not read ({r.note or r.status})")
+            e = {"key": str(cell(row, "Institution key")).strip(), "name": clean(str(cell(row, "Institution"))),
+                 "country": str(cell(row, "Country")).strip().upper(), "category": str(cell(row, "Category")).strip(),
+                 "urls": urls, "files": files}
+            if only and not any(fold(w) in {fold(e["key"]), fold(e["name"])} or (len(w) > 6 and fold(w) in fold(e["name"]))
+                                for w in only):
+                continue
+            wanted.append(e)
+        book.close()
+        rows, below, fpath = self.finder_output(prev.get("finder_output") or None)
+        index = FinderIndex(rows, below)
+        ccs = sorted({e["country"] for e in wanted if e["country"]})
+        insts, notes = build_institutions(self.cfg, self.opts, rows, ccs, self.log) if ccs else ({}, [])
+        self.notes += notes
+        self.log(f"Worklist: {sum(len(e['urls']) for e in wanted)} pasted addresses and "
+                 f"{sum(len(e['files']) for e in wanted)} saved files for {len(wanted)} institutions")
+        chosen, hits = [], []
+        for e in wanted:
+            inst = self._find_inst(insts, e["key"], e["name"], e["country"], e["urls"], e["category"])
+            if inst not in chosen:
+                chosen.append(inst)
+                self._set_known(inst, index)
+            if e["urls"]:
+                hits += self.read_pasted(inst, e["urls"])
+            for f in e["files"]:
+                p = Path(f)
+                if not p.is_absolute():
+                    p = xlsx.parent / p
+                found = saved_files(p)
+                if not found:
+                    why = ("no saved page (.html, .mhtml) in this folder yet" if p.is_dir() else
+                           "file or folder not found (write its name as it is in the workbook's folder, or its full path)")
+                    inst.pasted.append((f, "saved file", 0, why))
+                    self.log(f"  {inst.name[:50]}: {f}: {why}")
                     continue
-                page = parse_page(r.text, r.url or u)
-                kind = page_kind(page)
-                if kind:
-                    inst.notes.append(f"pasted page is a {kind}; not used: {u}")
-                    continue
-                own = reg_domain(host_of(r.url or u)) in set(inst.domains)
-                got, entries = extract_people(page, inst, self.terms, people_rx, external=not own)
-                inst.read = True
-                inst.pages_read += 1
-                inst.pages_kept += 1
-                if not own:
-                    inst.notes.append(f"pasted page on another site ({host_of(u)}); confidence at most medium")
-                hits += got
-                self.log(f"  {inst.name[:50]}: {u}: {len(got)} of {entries} people kept")
-        people = merge_hits(hits, insts)
-        self._match(people, FinderIndex(rows, below))
-        old = prev.get("people") or []
-        return {"institutions": insts, "chosen": [i for i in insts.values() if i.key in pasted], "people": people,
-                "previous_people": old, "finder_path": fpath, "countries": sorted({i.country for i in insts.values()}),
-                "minutes": 0}
+                hits += self.read_saved(inst, found)
+        res = self._finish_pasted(chosen, hits, index, fpath)
+        res["previous_people"] = prev.get("people") or []      # the earlier workbook's people stay in the new one
+        return res
+
+    def from_saved(self, target: Path, institution: str = "") -> dict:
+        """Read pages you saved in your browser (a file or a folder of .html / .mhtml files) for one institution:
+        the one you name, else the one whose website the pages come from. No request is made to any site."""
+        files = saved_files(Path(target))
+        if not files:
+            raise ValueError(f"No saved web page (.html, .htm, .mhtml) in {target}.")
+        rows, below, fpath = self.finder_output()
+        index = FinderIndex(rows, below)
+        urls = []
+        for f in files[:10]:
+            try:
+                u = read_saved_file(f)[1]
+            except OSError:
+                u = ""
+            if u.startswith("http"):
+                urls.append(u)
+        hosts = [reg_domain(host_of(u)) for u in urls]
+        tld = hosts[0].rsplit(".", 1)[-1].upper() if hosts else ""
+        ccs = sorted({(r.get("country_code") or "").upper() for r in rows if r.get("country_code")}
+                     | ({tld} if tld in COUNTRY_LANGUAGES else set()))
+        insts, notes = build_institutions(self.cfg, self.opts, rows, ccs, self.log) if ccs else ({}, [])
+        self.notes += notes
+        inst = self._find_inst(insts, institution, institution, "", urls, loose=True)
+        if not institution:
+            self.notes.append(f"Saved pages: the institution ({inst.name}) was taken from the pages' address; name it "
+                              "with --institution when that is wrong.")
+        elif urls and inst.domains and not any(h in set(inst.domains) for h in hosts):
+            self.notes.append(f"Saved pages come from {hosts[0]}, not from {inst.name}'s website: confidence at most medium.")
+        self._set_known(inst, index)
+        self.log(f"Saved pages: {len(files)} files for {inst.name} ({inst.country or 'country unknown'})")
+        hits = self.read_saved(inst, files)
+        return self._finish_pasted([inst], hits, index, fpath)
 
 
 # ---------------------------------------------------------------------------------------- output
@@ -2609,22 +3314,29 @@ def write_outputs(result: dict, runner: Runner, out_dir: Path, tag: str = "", su
              f"https://{inst.domains[0]}/" if inst.domains else "", "; ".join(dict.fromkeys(inst.notes))[:500]])
     for w in (wu, wi):
         w.auto_filter.ref = w.dimensions
-    ws = sheet("Worklist (your turn)", ["Country", "Institution", "Category", "Found so far", "Target",
-                                        "Search on Google", "Search on Bing", "Search on DuckDuckGo",
-                                        "Paste the right page address here", "Why the tool stopped", "Search used",
-                                        "Institution key"],
-               [8, 40, 16, 10, 8, 30, 30, 30, 55, 50, 60, 30])
+    wl_heads = ["Country", "Institution", "Category", "Field papers", "Found so far", "Target", "Why the tool stopped",
+                "What to do", "Search on Google", "Search on Bing", "Search on DuckDuckGo",
+                "Paste the right page address here", "Saved page file (Ctrl+S)", "Checked on", "Search used",
+                "Institution key"]
+    ws = sheet("Worklist (your turn)", wl_heads, [8, 40, 16, 10, 10, 8, 50, 50, 14, 14, 16, 55, 34, 12, 60, 30])
+    worklist.sort(key=lambda x: (-field_papers(x[0]), x[0].country, x[0].name))
     for inst, after, tgt in worklist:
-        if not inst.domains:
-            continue
         links = search_links(inst, runner.terms, cfg)
-        add(ws, [inst.country, inst.name, inst.category, after, tgt, links["google"], links["bing"],
-                 links["duckduckgo"], "", inst.reason or ("not read this run" if not inst.read else ""),
-                 links["query"], inst.key])
-        for c in ws[ws.max_row][5:8]:
+        code = inst.reason_code or ("notread" if not inst.read else "few")
+        why = inst.reason or ("Not read this run." if not inst.read else "")
+        add(ws, [inst.country, inst.name, inst.category, field_papers(inst), after, tgt, why, REASONS.get(code, ""),
+                 links["google"], links["bing"], links["duckduckgo"], "", "", "", links["query"], inst.key])
+        for c in ws[ws.max_row][8:11]:
             c.value = "open search"
             c.style = "Hyperlink"
-    ws.column_dimensions["L"].hidden = True
+    key_col = ws.cell(row=1, column=len(wl_heads)).column_letter
+    ws.column_dimensions[key_col].hidden = True
+    ws.auto_filter.ref = ws.dimensions
+    ws = sheet("Left out (other field)", ["Country", "Institution", "Name", "Title as written", "Their own line or unit",
+                                          "Page"], [8, 34, 26, 36, 50, 60])
+    for p in getattr(runner, "dropped", []) or []:
+        b = p.best
+        add(ws, [p.institution.country, p.institution.name, p.name, b.title, b.unit, b.url])
     ws.auto_filter.ref = ws.dimensions
     ws = sheet("No field activity", ["Country", "Institution", "Category", "Website", "Why"], [8, 50, 16, 34, 60])
     for inst in sorted(insts.values(), key=lambda i: (i.country, i.name)):
@@ -2654,19 +3366,31 @@ def write_outputs(result: dict, runner: Runner, out_dir: Path, tag: str = "", su
         "to the name) or, when that names no topic, in their unit's heading; people the finder lists are kept anyway "
         "(their OpenAlex papers are in the field). Two searches: universities first, then research institutes and "
         "hospitals, each with its own target and its own number per country.",
-        "Why still below: bot protection (the site shows a challenge page), staff lists built by JavaScript, robots.txt "
-        "closing the pages, or no page with your field within the page budget. These institutions are on the worklist.",
-        "Kept: full, associate, assistant and junior professors, chairs, heads of institute or department, group leaders, "
-        "principal investigators, directors of research, readers and clinical heads. Not kept: postdocs, PhD students, "
-        "research assistants, lecturers, visiting, guest, adjunct, honorary and emeritus staff, administrators, former "
-        "members, and names in news, events, job adverts or publication lists.",
+        "The automatic step finds people at some institutions; the worklist covers the rest. Sites with a bot check, "
+        "staff lists built by JavaScript, staff in a separate research portal or departments the page budget does not "
+        "reach are on the worklist with one plain reason and what to do.",
+        "Kept: people who can supervise a doctorate there: full, associate, assistant and junior professors, "
+        "habilitated staff where the habilitation gives that right (PD, dr hab., HDR), chairs, heads of institute or "
+        "department, group leaders, principal investigators, directors of research, readers and clinical heads. Not "
+        "kept: postdocs, PhD students, research assistants, teaching posts, visiting, guest, adjunct, honorary and "
+        "emeritus staff, administrators, former members, and names in news, events, job adverts or publication lists. "
+        "The README lists the ranks per language.",
+        "Pages you paste or save (worklist): they count as your field's people page. Everyone with a professor or PI "
+        "title on them is kept unless their own line names another topic (then they are on 'Left out (other field)'). "
+        "For people listed without a title, their own pages linked from yours are read (at most "
+        f"{opts.get('profile_pages', 60)} per page), and the next pages of a list split into pages.",
+        "Left out (other field): people with a title whose own line names another topic; add them yourself if they "
+        "fit.",
         "Only name, title, unit, institution and page link are kept. E-mail addresses and phone numbers are removed "
         "from every page before it is read or cached.",
         "Pages: robots.txt is respected, 2 seconds between requests to the same site (or the site's crawl-delay), "
         f"at most {opts['pages_per_institution']} pages per institution. Bot protection is never bypassed.",
-        "Worklist (your turn): for institutions still below target, open a search link in your own browser, find the "
-        "people page and paste its address in the yellow column. Several addresses may go in one cell. Save the file, "
-        "then run find_on_websites.bat and choose 2 (or drop this file onto it). The tool never opens a search engine.",
+        "Worklist (your turn): institutions still below target, most field papers first. Open a search link in your own "
+        "browser, find the people page and paste its address in the yellow column (several addresses may go in one "
+        "cell). Where the tool cannot read the site (bot check, script-built list, robots.txt), open the page in your "
+        "browser, save it with Ctrl+S next to this workbook and write the file's name in 'Saved page file'. Save the "
+        "workbook, then run find_on_websites.bat and choose 2 (or drop the workbook onto it). The tool never opens a "
+        "search engine, and it makes no request for a saved page.",
         "Google Scholar: a profile link when Wikidata has one, otherwise a search link you click yourself. Scholar is "
         "never read and never decides who is kept.",
         f"OpenAlex author searches this run: {runner.oa_searches} (about ${runner.oa_searches * 0.001:.3f}).",
@@ -2675,9 +3399,11 @@ def write_outputs(result: dict, runner: Runner, out_dir: Path, tag: str = "", su
         ws.append([line])
         ws[ws.max_row][0].alignment = Alignment(wrap_text=True, vertical="top")
     wl = book["Worklist (your turn)"]
-    for row in wl.iter_rows(min_row=2, min_col=9, max_col=9):
-        for c in row:
-            c.fill = PatternFill("solid", fgColor="FFF2CC")
+    for k in (wl_heads.index("Paste the right page address here") + 1, wl_heads.index("Saved page file (Ctrl+S)") + 1,
+              wl_heads.index("Checked on") + 1):
+        for row in wl.iter_rows(min_row=2, min_col=k, max_col=k):
+            for c in row:
+                c.fill = PatternFill("solid", fgColor="FFF2CC")
     book.move_sheet("Read me", offset=-(len(book.sheetnames) - 1))
     book.save(xlsx)
     data = {"made": datetime.now().isoformat(timespec="seconds"), "tool": "professor_finder.web_find",
@@ -2704,14 +3430,19 @@ def main(argv=None, fetcher=None, http=None) -> int:
     ap.add_argument("--institutions", help="read only these institutions (names, ROR or OpenAlex IDs, ';'-separated); "
                                            "they are read even when they reach their target")
     ap.add_argument("--ignore-targets", action="store_true", help="read every field-active institution")
-    ap.add_argument("--from-worklist", nargs="?", const="newest", help="read the pages pasted into a workbook's worklist")
+    ap.add_argument("--from-worklist", nargs="?", const="newest", help="read the pages pasted (and the files saved) in "
+                                                                       "a workbook's worklist")
+    ap.add_argument("--from-saved", help="read web pages you saved in your browser (a .html/.mhtml file or a folder); "
+                                         "no request is made")
+    ap.add_argument("--institution", default="", help="with --from-saved: the institution the pages belong to "
+                                                     "(name, ROR or OpenAlex ID); default: from the pages' address")
     ap.add_argument("--estimate-only", action="store_true", help="say how many institutions and pages a run reads")
     ap.add_argument("--offline", action="store_true", help="cached pages and answers only")
     ap.add_argument("--tag", default="", help="added to the output file names")
     args = ap.parse_args(argv)
     cfg = config_mod.load(Path(args.config))
     log = Logger(Path(cfg["output_dir"]) / "web_find_log.txt")
-    log("--- web complement " + ("(worklist)" if args.from_worklist else "") + " ---")
+    log("--- web complement " + ("(worklist)" if args.from_worklist else "(saved pages)" if args.from_saved else "") + " ---")
     try:
         runner = Runner(cfg, log=log, fetcher=fetcher, http=http, offline=args.offline)
         if args.from_worklist:
@@ -2720,8 +3451,16 @@ def main(argv=None, fetcher=None, http=None) -> int:
                 log("No Web_complement workbook found. Run the automatic part first.")
                 return 1
             log(f"Reading the worklist in {Path(path).name}")
-            result = runner.from_worklist(Path(path))
+            only = [x.strip() for x in args.institutions.split(";") if x.strip()] if args.institutions else None
+            result = runner.from_worklist(Path(path), only=only)
             xlsx, js = write_outputs(result, runner, Path(cfg["output_dir"]), args.tag, suffix="_worklist")
+        elif args.from_saved:
+            target = Path(args.from_saved.strip().strip('"'))
+            if not target.exists():
+                log(f"Not found: {target}")
+                return 1
+            result = runner.from_saved(target, args.institution.strip())
+            xlsx, js = write_outputs(result, runner, Path(cfg["output_dir"]), args.tag, suffix="_saved")
         else:
             only = [x.strip() for x in args.institutions.split(";") if x.strip()] if args.institutions else None
             result = runner.run(only_institutions=only, ignore_targets=args.ignore_targets,

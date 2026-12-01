@@ -6,7 +6,9 @@ with the name in brackets and an "Ehemalige" list; a Polish department list; an 
 heading per person; a group page with tabs, adjunct and honorary members and seminar guests; a Dutch
 "Last, initials: title" directory with PhD candidates; an Austrian team list with assistants, a
 praedoc, an office assistant and tutors; a French lab with a CNRS director, doctorants and an emeritus;
-a news page and a job advert. E-mail addresses and phone numbers in them are made up.
+a news page and a job advert; a Dutch staff list split into two pages whose people link to their own pages
+(title in the page header), a team page saved in a browser ("saved from url"). E-mail addresses and phone numbers in
+them are made up.
 """
 import json
 import re
@@ -65,7 +67,7 @@ def test_text_rules():
             "dr hab., prof. ucz.": "Associate professor", "dr hab.": "Habilitated", "PD Dr.": "Habilitated",
             "Professoressa ordinaria": "Professor", "Professore associato": "Associate professor",
             "Universitair hoofddocent": "Associate professor", "Hoogleraar": "Professor",
-            "Maître de conférences": "Associate professor", "Directrice de recherche CNRS": "Director of research",
+            "Maître de conférences HDR": "Associate professor", "Directrice de recherche CNRS": "Director of research",
             "Head of Institute for Family Business": "Chair or head", "Research group leader": "Group leader or PI",
             "Principal Investigator": "Group leader or PI", "Reader in Economic History": "Reader or senior lecturer",
             "Chefarzt der Klinik für Kardiologie": "Chair or head", "Senior assistant professor (fixed-term)":
@@ -80,7 +82,30 @@ def test_text_rules():
         d = wf.classify(text, "DE")
         assert d and d[0] == "reject", (text, d)
     assert wf.classify("Docent", "SE") == ("keep", "Associate professor")
-    assert wf.classify("docent", "NL") is None
+    # the same word means different ranks in different countries; ranks that cannot supervise are not kept
+    per_country = [("docent", "NL", None), ("Docent", "BE", "Assistant professor"), ("Lecturer", "GB", "Assistant professor"),
+                   ("Senior Lecturer", "GB", "Reader or senior lecturer"), ("Senior Lecturer", "AT", None),
+                   ("Lektor", "DK", "Associate professor"), ("Lektor", "PL", None), ("Universitetslektor", "NO", None),
+                   ("adiunkt", "PL", None), ("dr hab.", "PL", "Habilitated"), ("prof. UW", "PL", "Associate professor"),
+                   ("Maître de conférences", "FR", None), ("Chargé de recherche CNRS", "FR", None),
+                   ("Chargée de recherche, responsable d'équipe", "FR", "Group leader or PI"),
+                   ("Professeur associé", "FR", None), ("Professeur associé", "CH", "Associate professor"),
+                   ("Chargé de cours", "BE", "Associate professor"), ("Profesor asociado", "ES", None),
+                   ("Profesor ayudante doctor", "ES", "Assistant professor"), ("Profesora titular", "ES", "Associate professor"),
+                   ("Professora auxiliar", "PT", "Assistant professor"), ("Ricercatore a tempo determinato tipo B", "IT",
+                   "Assistant professor"), ("RTD-A", "IT", None), ("Prof.ssa", "IT", "Professor"),
+                   ("UD", "NL", "Assistant professor"), ("UHD", "NL", "Associate professor"), ("Universitair docent", "NL", "Assistant professor"),
+                   ("Akademischer Oberrat", "DE", None), ("Vertretungsprofessur", "DE", None),
+                   ("Førsteamanuensis", "NO", "Associate professor"), ("Yliopistonlehtori", "FI", "Associate professor"),
+                   ("doc. PhDr.", "CZ", "Associate professor"), ("odborný asistent", "CZ", None),
+                   ("Dr. Öğr. Üyesi", "TR", "Assistant professor"), ("Επίκουρος Καθηγητής", "GR", "Assistant professor"),
+                   ("Senior Researcher, Head of Group", "DE", "Chair or head"),
+                   ("Coordinator external relations, Assistant Professor Innovation Management", "NL", "Assistant professor"),
+                   ("Secretary, Chair of Entrepreneurship", "DE", None), ("Research assistant to Professor Muster", "DE", None)]
+    for text, cc, cls in per_country:
+        d = wf.classify(text, cc, "University")
+        assert (d == ("keep", cls)) if cls else (d is None or d[0] == "reject"), (text, cc, d)
+    assert len(wf.RANK_TABLE) >= 12 and all(len(r) == 3 for r in wf.RANK_TABLE)
     assert wf.classify("Director", "FR", "Research institute") == ("keep", "Chair or head")
     assert wf.classify("Director", "FR", "University") is None
     assert wf.same_person("Isabell M. Welpe", "Isabell Welpe") and wf.same_person("P. M. M. de Faria", "Pedro de Faria")
@@ -286,7 +311,10 @@ def test_full_run_and_worklist():
         data = json.loads(xlsx.with_suffix(".json").read_text(encoding="utf-8"))
         book = load_workbook(xlsx)
         assert book.sheetnames == ["Read me", "New people", "Confirmed titles", "Universities below target",
-                                   "Institutes below target", "Worklist (your turn)", "No field activity"], book.sheetnames
+                                   "Institutes below target", "Worklist (your turn)", "Left out (other field)",
+                                   "No field activity"], book.sheetnames
+        readme = " ".join(str(r[0]) for r in book["Read me"].iter_rows(values_only=True))
+        assert "finds people at some institutions; the worklist covers the rest" in readme
         by = {p["name"]: p for p in data["people"]}
         assert by["Oliver Alexy"]["outcome"] == "already listed" and by["Oliver Alexy"]["list_band"] == "More candidates"
         assert by["Oliver Alexy"]["scholar_source"].startswith("profile")
@@ -310,7 +338,11 @@ def test_full_run_and_worklist():
         k = names.index("Institut Beispiel")
         assert "site:institute-example.org" in rows[k][head.index("Search used")].value
         assert rows[k][head.index("Search on Google")].hyperlink.target.startswith("https://www.google.com/search?q=site%3A")
-        assert wl.column_dimensions["L"].hidden
+        key_col = wl.cell(row=1, column=head.index("Institution key") + 1).column_letter
+        assert wl.column_dimensions[key_col].hidden
+        assert rows[k][head.index("Why the tool stopped")].value and rows[k][head.index("What to do")].value
+        papers = [r[head.index("Field papers")].value for r in rows]
+        assert papers == sorted(papers, reverse=True), papers            # most field papers first
         for f in list(out.rglob("*")) + list((tmp / "cache").rglob("*.json")):
             if f.suffix in (".json", ".txt", ".csv"):
                 assert not EMAIL.search(f.read_text(encoding="utf-8")), f
@@ -360,7 +392,7 @@ def test_institutions_from_database_rows():
 def test_bat_file():
     bat = (ROOT / "Professors" / "find_on_websites.bat").read_bytes()
     assert b"\r\n" in bat and bat.count(b"\n") == bat.count(b"\r\n"), "find_on_websites.bat needs CRLF line endings"
-    assert b"professor_finder.web_find" in bat and b"--from-worklist" in bat
+    assert b"professor_finder.web_find" in bat and b"--from-worklist" in bat and b"--from-saved" in bat
     print("6 OK: find_on_websites.bat")
 
 
@@ -427,6 +459,163 @@ def test_precision_rules():
           "title before the name")
 
 
+# ----------------------------------------------------------------------------------------- 8
+VB = "https://www.uu.example"
+CHALLENGE_URL = "https://www.aau.example/management/innovationsmanagement-entrepreneurship/team/"
+CZ_TABLE = """<html><head><title>Katedra dějin středověku - Pracovníci</title></head><body><h1>Pracovníci</h1>
+<table><tr><th>Funkce</th><th>Jméno</th></tr><tr><td>Profesor</td><td>Jan Novák</td></tr>
+<tr><td>Odborný asistent</td><td>Petr Svoboda</td></tr><tr><td>Docentka</td><td>Eva Dvořáková</td></tr></table></body></html>"""
+DL_PROFILE = """<html><head><title>Dr. David Napolitano - Universiteit Voorbeeld</title></head><body>
+<h1>dr. mr. David Napolitano</h1><dl><dt>Position</dt><dd>Assistant Professor</dd><dt>Unit</dt><dd>Medieval History</dd></dl>
+<p>Mail: d.napolitano@uu.example, phone +31 30 253 9911</p></body></html>"""
+POSTDOC_PROFILE = """<html><head><title>Dr. Lola Digard</title></head><body><h1>Dr. Lola Digard</h1>
+<div>Postdoc</div><div>Medieval History</div></body></html>"""
+
+
+def fake_pasted_sites(calls: list):
+    pages = {VB + "/robots.txt": "User-agent: *\nDisallow: /*?*ordering=\n",
+             VB + "/en/research/medieval-history/staff": fixture("web_staff_uu_en.html"),
+             VB + "/en/research/medieval-history/staff?page=2": fixture("web_staff_uu_en_p2.html"),
+             VB + "/staff/ACvanRhijn": fixture("web_profile_uu_en.html"),
+             VB + "/staff/DPHNapolitano": DL_PROFILE, VB + "/staff/LDigard": POSTDOC_PROFILE,
+             VB + "/staff/MMostert": "<html><h1>Prof. dr. Marco Mostert</h1><div>Professor</div></html>",
+             "https://www.aau.example/robots.txt": "User-agent: *\nCrawl-Delay: 4\nDisallow: /wp-admin/\n",
+             CHALLENGE_URL: fixture("web_challenge.html"),
+             "https://www.cuni.example/robots.txt": "User-agent: *\nDisallow:\n",
+             "https://www.cuni.example/katedra/pracovnici": CZ_TABLE}
+
+    def fetch(url):
+        calls.append(url)
+        v = pages.get(url)
+        return (404, "", "text/html") if v is None else (200, v, "text/plain" if url.endswith(".txt") else "text/html")
+    return fetch
+
+
+def test_pasted_and_saved_pages():
+    """The worklist path: pages you paste (profile headers, definition lists, tables, a list split into pages,
+    the own pages of people listed without a title), a page behind a bot check, pages you saved in your browser
+    (.html and .mhtml, no request made), a worklist workbook without the earlier JSON; and no e-mail address or
+    phone number in any file the tool writes."""
+    # titles in a profile header, a definition list and a table cell before the name
+    nl = inst("Universiteit Voorbeeld", "NL", "uu.example")
+    page = wf.parse_page(fixture("web_profile_uu_en.html"), VB + "/staff/ACvanRhijn")
+    hits, _ = wf.extract_people(page, nl, MEDIEVAL, wf.people_regex("NL"), pasted=True)
+    assert {(h.name, h.title_class, h.how, h.confidence) for h in hits} == {("Carine van Rhijn", "Associate professor",
+                                                                             "profile header", "high")}, hits
+    hits, _ = wf.extract_people(wf.parse_page(DL_PROFILE, VB + "/staff/DPHNapolitano"), nl, MEDIEVAL, wf.people_regex("NL"),
+                                pasted=True)
+    assert {(h.name, h.title_class) for h in hits} == {("David Napolitano", "Assistant professor")}, hits
+    assert [n for *_, n in wf.find_names("Van Dijk, A.: Professor", wf.NAME_STOP)] == ["A. Van Dijk"]
+    assert [n for *_, n in wf.find_names("dr. Carine van Rhijn", wf.NAME_STOP)] == ["Carine van Rhijn"]
+    cz = inst("Univerzita Příklad", "CZ", "cuni.example")
+    hits, _ = wf.extract_people(wf.parse_page(CZ_TABLE, "https://www.cuni.example/katedra/pracovnici"), cz, MEDIEVAL,
+                                wf.people_regex("CZ"), pasted=True)
+    assert {(h.name, h.title_class) for h in hits} == {("Jan Novák", "Professor"), ("Eva Dvořáková", "Associate professor")}, hits
+    calls = []
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        out, cache = tmp / "out", tmp / "cache"
+        out.mkdir()
+        rows = [{"name": "Marco Mostert", "institution_id": "I77", "institution": "Universiteit Voorbeeld", "country_code": "NL",
+                 "institution_homepage": VB, "institution_type": "University", "rank": "Professor",
+                 "rank_source": "ORCID role title", "list_band": "", "openalex_id": "A77", "field_works": 40},
+                {"name": "Erich Muster", "institution_id": "I88", "institution": "Universität Klagenbeispiel",
+                 "country_code": "AT", "institution_homepage": "https://www.aau.example", "institution_type": "University",
+                 "rank": "Likely professor (est.)", "rank_source": "Estimated", "list_band": "", "openalex_id": "A88",
+                 "field_works": 12}]
+        (out / "Professors_2026-12-01_1200.json").write_text(json.dumps(rows), encoding="utf-8")
+        cfg_path = tmp / "professors_config.yaml"
+        cfg_path.write_text(yaml.safe_dump({
+            "topics": ["T10058"], "output_dir": str(out), "cache_dir": str(cache),
+            "field_profile": {"keywords": ["medieval history", "innovation management"],
+                              "translations": {"medieval history": {"cs": ["dějiny středověku"]},
+                                               "innovation management": {"de": ["Innovationsmanagement"]}}},
+            "web_complement": {"parallel_sites": 1, "delay_seconds": 0, "profile_pages": 10}}), encoding="utf-8")
+        saved = tmp / "worklist" / "saved"
+        saved.mkdir(parents=True)
+        (saved / "aau_team.html").write_text(fixture("web_saved_aau.html"), encoding="utf-8")
+        # a worklist the user filled in by hand: no JSON next to it; institutions by key, name or address
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Worklist (your turn)"
+        ws.append(["Country", "Institution", "Category", "Paste the right page address here", "Saved page file (Ctrl+S)",
+                   "Checked on", "Institution key"])
+        ws.append(["NL", "Universiteit Voorbeeld", "University", VB + "/en/research/medieval-history/staff", "", "2026-12-01",
+                   "I77"])
+        ws.append(["AT", "Universität Klagenbeispiel", "University", CHALLENGE_URL, "saved/aau_team.html", "2026-12-01", ""])
+        ws.append(["CZ", "Univerzita Příklad", "University", "https://www.cuni.example/katedra/pracovnici", "", "2026-12-01", ""])
+        ws.append(["DE", "Not filled in", "University", "", "", "", ""])
+        wl_path = tmp / "worklist" / "my_worklist.xlsx"
+        wb.save(wl_path)
+        oa = FakeOpenAlex()
+        orig = wf.WebClient.__init__
+
+        def init(self, *a, **kw):
+            kw["sleep"] = lambda s: None
+            orig(self, *a, **kw)
+        wf.WebClient.__init__ = init
+        try:
+            assert wf.main(["--config", str(cfg_path), "--from-worklist", str(wl_path)], fetcher=fake_pasted_sites(calls),
+                           http=oa) == 0
+        finally:
+            wf.WebClient.__init__ = orig
+        res = json.loads(sorted(out.glob("Web_complement_*_worklist*.json"))[-1].read_text(encoding="utf-8"))
+        got = {p["name"]: p for p in res["people"]}
+        assert {"Marco Mostert", "Carine van Rhijn", "David Napolitano", "Erich Muster", "Rita Beispiel", "Dietfried Probe",
+                "Jan Novák", "Eva Dvořáková"} <= set(got), sorted(got)
+        assert not {"Lola Digard", "Rutger Kramer", "Anna Beispielfrau", "Max Muster-Huber", "Petr Svoboda",
+                    "Sabine Sekretär"} & set(got), sorted(got)
+        assert got["Carine van Rhijn"]["how"].startswith("own page") and got["Carine van Rhijn"]["confidence"] == "high"
+        assert got["David Napolitano"]["title_class"] == "Assistant professor"            # page 2 of the list
+        assert got["Dietfried Probe"]["title_class"] == "Habilitated" and "saved page" in got["Erich Muster"]["how"]
+        assert got["Erich Muster"]["evidence_url"] == CHALLENGE_URL                   # the address the page was saved from
+        insts = {i["name"]: i for i in res["institutions"]}
+        notes = " ".join(str(p) for p in insts["Universität Klagenbeispiel"]["pasted"])
+        assert "Bot check" in notes and "Ctrl+S" in notes, notes
+        assert sum(1 for c in calls if c == CHALLENGE_URL) == 1                       # never asked twice, never bypassed
+        assert not any("aau_team" in c for c in calls)
+        assert VB + "/en/research/medieval-history/staff?page=2" in calls and VB + "/staff/RKramer" in calls
+        assert "Not filled in" not in insts
+        # saved pages alone: a folder with an .mhtml file ("Webpage, single file"); no request at all
+        import email.mime.multipart
+        import email.mime.text
+        msg = email.mime.multipart.MIMEMultipart("related")
+        msg["Snapshot-Content-Location"] = CHALLENGE_URL
+        part = email.mime.text.MIMEText(fixture("web_saved_aau.html").replace("Erich Muster", "Erika Musterfrau"), "html", "utf-8")
+        part["Content-Location"] = CHALLENGE_URL
+        msg.attach(part)
+        folder = tmp / "saved_only"
+        folder.mkdir()
+        (folder / "Team.mhtml").write_bytes(msg.as_bytes())
+
+        def no_request(url):
+            raise AssertionError("a request for a saved page: " + url)
+        assert wf.main(["--config", str(cfg_path), "--from-saved", str(folder), "--institution", "Universität Klagenbeispiel"],
+                       fetcher=no_request, http=oa) == 0
+        res2 = json.loads(sorted(out.glob("Web_complement_*_saved*.json"))[-1].read_text(encoding="utf-8"))
+        assert {"Erika Musterfrau", "Rita Beispiel", "Dietfried Probe"} <= {p["name"] for p in res2["people"]}, res2["people"]
+        assert {p["institution"] for p in res2["people"]} == {"Universität Klagenbeispiel"}
+        # no e-mail address and no phone number anywhere in what the tool wrote (workbooks, JSON, logs, cache)
+        import zipfile
+        phone = re.compile(r"\+?\d{2,4}[ (]+\d{2,4}\)?[ ]\d{3,4}[ ]\d{3,4}")
+        for f in list(out.rglob("*")) + list(cache.rglob("*")):
+            if not f.is_file():
+                continue
+            if f.suffix == ".xlsx":
+                with zipfile.ZipFile(f) as z:
+                    text = " ".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist() if n.endswith(".xml"))
+            else:
+                text = f.read_text(encoding="utf-8", errors="ignore")
+            assert not EMAIL.search(text), (f.name, EMAIL.search(text).group(0))
+            assert not phone.search(text), (f.name, phone.search(text).group(0))
+            for number in ("2700 4711", "253 7788", "253 6644", "253 9911", "2700 4710"):
+                assert number not in text, (f.name, number)
+    print("8 OK: pasted pages (profile headers, definition lists, tables, next pages, own pages of untitled people), "
+          "bot check reported, saved .html and .mhtml pages without requests, a hand-made worklist, no e-mail or phone "
+          "number in any output")
+
+
 if __name__ == "__main__":
     test_text_rules()
     test_pages()
@@ -435,4 +624,5 @@ if __name__ == "__main__":
     test_institutions_from_database_rows()
     test_bat_file()
     test_precision_rules()
+    test_pasted_and_saved_pages()
     print("web complement tests passed")

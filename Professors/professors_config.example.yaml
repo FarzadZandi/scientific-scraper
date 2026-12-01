@@ -191,6 +191,9 @@ web_complement:
   # Pages read per institution (robots.txt and sitemaps not counted) and sitemap files read.
   pages_per_institution: 15
   sitemaps_per_institution: 3
+  # Pages you paste in the worklist: own pages read per pasted page for people listed there without a title
+  # (their title is in their page header).
+  profile_pages: 60
   # Pages per site branch (host + first folder) until that branch shows your field.
   branch_pages: 5
   # Above 0: read this many pages of institutions without field works, to find field terms on their site.
