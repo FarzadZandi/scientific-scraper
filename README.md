@@ -187,3 +187,42 @@ Optional settings under `field_expansion:` in `professors_config.yaml`, with the
 `subfield_min_authors: 2`, `subfield_min_lift: 2`, `max_subfield: 40`, `fit_weight: 2`, `languages` (30 European
 languages) and `max_cost_usd: 0.10`. Command line:
 `python -m professor_finder.field_expand --keywords "..." [--write] [--keep-current] [--core-only]`.
+
+## Web complement
+
+The professor finder finds most professors through OpenAlex, but not all: new hires, people without a proper
+OpenAlex record at their current institution, and PIs at hospitals and institutes who publish little in your
+topics. Double-click `Professors\find_on_websites.bat` and choose **1**. It reads the finder's newest output
+(main list and "More candidates") and counts, per institution, the professors whose rank ORCID states. A
+university needs at least 2, a research institute or hospital at least 1, but only when the institution is
+active in your field (field works in the institution database, people on the finder's lists, or your field's
+terms on its website). For every institution below that target it reads the institution's own website: robots.txt,
+the sitemap, the homepage and links that look like people, team, staff, chair or department pages in the
+country's languages. It keeps pages that hold your field's terms (at most 15 per institution) and reads the people
+with a title next to their name. It keeps professors (full, associate, assistant, junior), chairs, heads of
+institute or department, group leaders, PIs, directors of research, readers and clinical heads. It leaves out
+postdocs, PhD students, assistants, lecturers, visiting, guest, adjunct, honorary and emeritus staff,
+administrators, former members, and names in news, events, job adverts or publication lists. It never uses a
+search engine, waits 2 seconds between requests to the same site (or the site's crawl-delay), leaves sites
+with bot protection alone, and keeps only name, title, unit, institution and page link: e-mail addresses and
+phone numbers are removed from every page before it is read or saved.
+
+Each person is matched to the finder's lists, then to its below-the-line list, then (only when still unknown)
+to OpenAlex with an author search, within 20% of the free daily allowance. The result is
+`Professors\output\Web_complement_<date>.xlsx` (and a `.json` the finder's workbook can merge later):
+
+- **New people**: people the finder did not list, with the title as written, a confidence (high: title next to
+  the name on a people page of the right unit), the evidence link, and whether OpenAlex knows them.
+- **Confirmed titles**: people the finder already lists, with the title their institution's page gives.
+- **Universities below target** and **Institutes below target**: before and after the web step.
+- **Worklist (your turn)**: institutions still below target, each with ready-made Google, Bing and DuckDuckGo
+  searches (`site:<domain> "<field term>" (title words)`) that you open in your own browser. Paste the address
+  of the right page in the yellow column (several addresses may share a cell), save the file, then run
+  `find_on_websites.bat` and choose **2** (or drop the file onto it). The tool reads only those pages, after
+  checking robots.txt, and writes `Web_complement_<date>_worklist.xlsx`.
+- **No field activity**: institutions without field works or field terms.
+- Google Scholar: a profile link when Wikidata has one, otherwise a search link you click. Scholar is never read.
+
+Settings are under `web_complement` in `professors_config.yaml` (targets, pages per institution, institutions
+per country, extra field terms, the OpenAlex share). Command line:
+`python -m professor_finder.web_find [--countries DE,AT] [--institutions "name or ID; ..."] [--from-worklist [file]] [--estimate-only] [--offline]`.

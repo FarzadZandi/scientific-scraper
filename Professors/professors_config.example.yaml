@@ -142,3 +142,42 @@ institution_search:
   database_types: [education, facility, government, nonprofit]
   # With an OpenAlex key: most result pages per country and topic batch (200 institutions each).
   max_openalex_pages: 50
+
+# Web complement (find_on_websites.bat). Reads the websites of institutions where the finder's list is
+# short, to find professors and PIs that OpenAlex misses and to confirm titles. No search engine, robots.txt
+# respected, only name, title, unit, institution and page link are kept (never e-mails or phone numbers).
+web_complement:
+  # The finder output to complement: auto = the newest Professors_*.json in the output folder.
+  finder_output: auto
+  # Countries to read; empty = the countries in the finder output.
+  countries: []
+  # Targets, only for institutions active in your field: professors per university, PIs per institute or hospital.
+  university_target: 2
+  institute_target: 1
+  # Count "Likely professor (est.)" on the main list as confirmed too (normally only ORCID-stated ranks count).
+  count_estimated_ranks: false
+  # Web people at this confidence or higher count toward a target: high, medium or low.
+  count_confidence: medium
+  # Most field-active institutions read per country (0 = all) and in the whole run (0 = no limit).
+  institutions_per_country: 40
+  max_institutions: 0
+  # Pages read per institution (robots.txt and sitemaps not counted) and sitemap files read.
+  pages_per_institution: 15
+  sitemaps_per_institution: 3
+  # Above 0: read this many pages of institutions without field works, to find field terms on their site.
+  inactive_pages: 0
+  inactive_per_country: 20
+  # Seconds between requests to the same site (at least 2; a robots.txt crawl-delay wins) and sites read at once.
+  delay_seconds: 2
+  parallel_sites: 4
+  # Days a read page stays in the cache (e-mail addresses and phone numbers are removed before caching).
+  page_cache_days: 7
+  # Stop cleanly after this many minutes and write what was found.
+  max_minutes: 180
+  # Extra field terms in any language (your field's keywords and translations are used anyway), and a
+  # Field_<date>_<keywords>.json from field expansion when the settings hold no field profile.
+  field_terms: []
+  field_file: ""
+  # Match people the finder did not list to OpenAlex (author search) within this share of the free daily allowance.
+  openalex_match: true
+  max_openalex_share: 0.2
