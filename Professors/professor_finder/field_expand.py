@@ -12,9 +12,21 @@ the output folder, with the keys blanked out). Settings: field_expansion in prof
    whose name matches the keyword (OpenAlex topic search) need only name_match_min_share. Weight
    0.75 to 1: each keyword's strongest topic gets 1.
 2. Broad keywords. A keyword whose strongest topic holds less than broad_below of its works (a
-   single word such as "strategy") never adds topics on its own. It is used only inside the
-   subfields where the other keywords have core topics (shares counted within those subfields);
-   such topics are core with weight broad_weight, and the workbook says the keyword was too broad.
+   single word such as "strategy") never adds topics on its own text. Without journal evidence (3)
+   it is used only inside the subfields where the other keywords have core topics (shares counted
+   within those subfields); such topics are core with weight broad_weight, and the workbook says
+   the keyword was too broad.
+2b. Journal evidence (journal_evidence: auto). A discipline name such as "pharmacology" is broad in
+   text because papers use it as an adjective ("non-pharmacological treatment"), while the
+   discipline's own papers rarely say it. So for a broad keyword, and for a keyword that names an
+   OpenAlex field or subfield, the topics also come from the journals named after the keyword
+   (OpenAlex sources whose name holds every word of the keyword; at most journal_max, largest
+   first; only journals with a top topic in the keyword's fields). A topic is core when it holds at
+   least min_share of these journals' works (each journal counts the same), min_lift times its
+   usual share, and appears in at least journal_min_journals of them. Topics of a broad keyword weigh
+   broad_weight to core_floor, unless no specific keyword gave core topics; then they are the centre
+   of the field (core_floor to 1). A broad keyword with journal evidence no longer borrows the other
+   keywords' subfields.
 3. Journals. Recommends core_journals_only from the share of the core topics' works that are in
    core journals, compared with the same share for all fields.
 4. Adjacent topics. The most active authors of the core topics (top 200 per batch of 10 topics) and
@@ -31,7 +43,9 @@ the output folder, with the keys blanked out). Settings: field_expansion in prof
    study and Wikidata classes it as one (subclass of a concept, or an instance of field of study,
    academic discipline, concept); companies, people, works, places and products are rejected.
    When nothing safe is found there is no translation. Every translation is marked "check".
-7. --write: the topics, grouped by keyword and tier, under `topics` (what the finder uses today);
+7. Topic groups: every kept topic carries its OpenAlex subfield as its group (res["themes"]), so a
+   user can leave out a whole group (for example pharmacy practice) before the search.
+8. --write: the topics, grouped by keyword and tier, under `topics` (what the finder uses today);
    weight and tier per topic under the new key `topic_weights`; one fit-term theme per keyword under
    `fit_terms` (the user's own themes stay); core_journals_only; a record of the run in `field_profile`.
 """
@@ -101,7 +115,17 @@ DEFAULTS = {
     "languages": ["de", "fr", "it", "es", "pt", "nl", "pl", "cs", "sk", "sl", "hr", "sr", "bg", "ro", "hu",
                   "el", "sv", "da", "nb", "fi", "et", "lv", "lt", "uk", "tr", "ga", "is", "sq", "mk", "ca"],
     "max_cost_usd": 0.10,
+    # journals named after a keyword (2b): auto = broad keywords and keywords that name an OpenAlex field or
+    # subfield; always = every keyword; never = off
+    "journal_evidence": "auto",
+    "journal_max": 15,
+    "journal_min_works": 300,
+    "journal_min_journals": 2,
+    "journal_top_topics": 10,       # a journal is used when one of its top topics is in the keyword's fields
 }
+JOURNAL_MODES = ("auto", "always", "never")
+STOP_WORDS = {"and", "of", "the", "in", "for", "on", "to", "an", "with", "de", "der", "und", "la", "le", "et"}
+_SUFFIXES = ("ical", "ics", "ies", "ic", "al", "es", "s", "y", "e")
 
 LANGUAGE_NAMES = {
     "en": "English", "de": "German", "fr": "French", "it": "Italian", "es": "Spanish", "pt": "Portuguese",
@@ -207,6 +231,13 @@ def settings(cfg: dict) -> dict:
     # YAML 1.1 reads a bare no (Norwegian) as false; Wikidata calls Norwegian Bokmal nb
     opts["languages"] = list(dict.fromkeys("nb" if x is False else str(x).strip().lower()
                                            for x in langs or [] if str(x).strip()))
+    mode = (user or {}).get("journal_evidence") if isinstance(user, dict) else None
+    if mode is True:
+        mode = "always"
+    elif mode is False:
+        mode = "never"
+    mode = str(mode if mode is not None else DEFAULTS["journal_evidence"]).strip().lower()
+    opts["journal_evidence"] = mode if mode in JOURNAL_MODES else "auto"
     return opts
 
 
@@ -266,6 +297,30 @@ def search_query(keyword: str) -> str:
 
 def plain(keyword: str) -> str:
     return " ".join(str(keyword).replace('"', " ").split())
+
+
+def stem(word: str) -> str:
+    """A light English stem, so that the forms of a word meet: pharmaceutical/pharmaceutics -> pharmaceut,
+    pharmacology/pharmacological -> pharmacolog, pharmacy -> pharmac, science/sciences -> scienc."""
+    w = fold(word)
+    for suf in _SUFFIXES:
+        if w.endswith(suf) and len(w) - len(suf) >= 4:
+            w = w[:-len(suf)]
+            if suf in ("es", "s") and w.endswith("e") and len(w) >= 5:
+                w = w[:-1]
+            break
+    return w
+
+
+def stems(text: str) -> list[str]:
+    return [stem(t) for t in re.findall(r"[a-z]+", fold(plain(text))) if t not in STOP_WORDS and len(t) >= 3]
+
+
+def names_keyword(keyword: str, name: str) -> bool:
+    """Every word of the keyword appears (as the same stem) in the name: "pharmaceutical science" names
+    "European Journal of Pharmaceutical Sciences"; "pharmacology" does not name "Pharmacy Practice"."""
+    k = set(stems(keyword))
+    return bool(k) and k <= set(stems(name))
 
 
 def slug(keywords, limit: int = 48) -> str:
@@ -342,6 +397,30 @@ class Client:
         groups = [g for g in groups if g[0].startswith("T") and g[2] > 0]
         total = max(int((data.get("meta") or {}).get("count") or 0), sum(g[2] for g in groups))
         return {"total": total, "groups": groups, "form": form}
+
+    def sources(self, query: str):
+        """Journals found by OpenAlex's source search, with their top topics; None when OpenAlex did not answer."""
+        data = self.oa("/sources", {"search": plain(query), "filter": "type:journal", "per-page": 50,
+                                    "select": "id,display_name,works_count,is_core,topics"})
+        return None if data is None else (data.get("results") or [])
+
+    def taxonomy(self) -> list[dict]:
+        """OpenAlex fields and subfields: [{kind, id, name, field_id, field}]."""
+        out = []
+        data = self.oa("/fields", {"per-page": 50, "select": "id,display_name"})
+        for f in (data or {}).get("results") or []:
+            fid, name = short_id(f.get("id")), f.get("display_name") or ""
+            out.append({"kind": "field", "id": fid, "name": name, "field_id": fid, "field": name})
+        for page in (1, 2):
+            data = self.oa("/subfields", {"per-page": 200, "page": page, "select": "id,display_name,field"})
+            res = (data or {}).get("results") or []
+            for sf in res:
+                fld = sf.get("field") or {}
+                out.append({"kind": "subfield", "id": short_id(sf.get("id")), "name": sf.get("display_name") or "",
+                            "field_id": short_id(fld.get("id")), "field": fld.get("display_name") or ""})
+            if len(res) < 200:
+                break
+        return out
 
     def search_topics(self, query: str) -> list[dict]:
         data = self.oa("/topics", {"search": query, "per-page": 25})
@@ -475,7 +554,82 @@ def base_share(tid: str, base: dict, meta: dict):
     return None
 
 
-def pick_core(searches: list, base: dict, meta: dict, opts: dict) -> tuple[dict, list, dict]:
+def taxonomy_matches(keyword: str, tax: list[dict]) -> list[dict]:
+    """The OpenAlex fields and subfields whose name holds every word of the keyword."""
+    return [t for t in tax if names_keyword(keyword, t["name"])]
+
+
+def wants_journals(mode: str, broad: bool, named: list) -> bool:
+    if mode == "always":
+        return True
+    if mode == "never":
+        return False
+    return broad or bool(named)
+
+
+def journal_evidence(keyword: str, found: list | None, target_fields: set, base: dict, meta: dict,
+                     opts: dict) -> dict:
+    """Topics of the journals named after the keyword. Each journal counts the same: a topic's share is the mean,
+    over the journals, of the share of the journal's works in that topic."""
+    out = {"keyword": keyword, "journals": [], "skipped": [], "rows": [], "target_fields": sorted(target_fields),
+           "answered": found is not None}
+    cands = []
+    for src in found or []:
+        name = src.get("display_name") or ""
+        if not names_keyword(keyword, name):
+            continue
+        works = int(src.get("works_count") or 0)
+        if works < opts["journal_min_works"]:
+            out["skipped"].append(f"{name}: only {works} works")
+            continue
+        tops = sorted(src.get("topics") or [], key=lambda t: -int(t.get("count") or 0))
+        fields_ = {short_id((t.get("field") or {}).get("id")) for t in tops[:opts["journal_top_topics"]]}
+        if target_fields and not (fields_ & target_fields):
+            out["skipped"].append(f"{name}: its main topics are outside the keyword's fields")
+            continue
+        cands.append({"id": short_id(src.get("id")), "name": name, "works": works,
+                      "is_core": bool(src.get("is_core")), "topics": tops})
+    if any(c["is_core"] for c in cands):                 # core journals only, when there are any
+        out["skipped"] += [f"{c['name']}: not a core journal" for c in cands if not c["is_core"]]
+        cands = [c for c in cands if c["is_core"]]
+    cands.sort(key=lambda c: (-c["works"], c["id"]))
+    used = cands[:opts["journal_max"]]
+    n = len(used)
+    out["journals"] = [{k: c[k] for k in ("id", "name", "works", "is_core")} for c in used]
+    if not n:
+        return out
+    share, seen, info = defaultdict(float), Counter(), {}
+    for c in used:
+        for t in c["topics"]:
+            tid = short_id(t.get("id"))
+            if not tid.startswith("T"):
+                continue
+            share[tid] += int(t.get("count") or 0) / c["works"] / n
+            seen[tid] += 1
+            info.setdefault(tid, {"name": t.get("display_name") or "", **place(t)})
+    need = min(opts["journal_min_journals"], n) if n >= 3 else 1
+    top = max(share.values()) if share else 0.0
+    rows = []
+    for tid in sorted(share, key=lambda t: (-share[t], t)):
+        b = base_share(tid, base, meta)
+        lift = share[tid] / b if b else None
+        ok = share[tid] >= opts["min_share"] and (lift is None or lift >= opts["min_lift"]) and seen[tid] >= need
+        why = (f'{pct(share[tid])} of the works of {n} journal(s) named after "{keyword}" ({seen[tid]} list it)'
+               + (f", {lift:.0f}x the usual rate" if lift else ""))
+        if not ok:
+            why += (f" (needs {pct(opts['min_share'])}, {opts['min_lift']:g}x and {need} journals)")
+        rows.append({"keyword": keyword, "id": tid, "name": info[tid]["name"], "share": share[tid], "lift": lift,
+                     "journals": seen[tid], "status": "keep" if ok else "drop", "why": why, "rel": share[tid] / top
+                     if top else 0.0, **{k: info[tid][k] for k in ("subfield_id", "subfield", "field_id", "field")}})
+    kept = [r for r in rows if r["status"] == "keep"]
+    for r in kept[opts["max_core_per_keyword"]:]:
+        r["status"], r["why"] = "drop", r["why"] + f'; beyond the {opts["max_core_per_keyword"]} strongest topics'
+    out["rows"] = rows
+    return out
+
+
+def pick_core(searches: list, base: dict, meta: dict, opts: dict,
+              journals: dict | None = None) -> tuple[dict, list, dict]:
     """Core topics from the keyword searches. Returns (core by topic ID, every scored row, info).
     Core records found by a specific keyword carry anchor=True; only those steer journals and authors."""
     min_share, min_lift = opts["min_share"], opts["min_lift"]
@@ -508,6 +662,38 @@ def pick_core(searches: list, base: dict, meta: dict, opts: dict) -> tuple[dict,
         return "drop", (f'topic name matches "{kw}", but ' if r["name_hit"] else "") + \
             f'only {pct(share)} of the works on "{kw}"{extra} (needs {pct(name_min if r["name_hit"] else min_share)})'
 
+    journals = journals or {}
+
+    def add_journal_topics(kw: str, lo: float, hi: float, anchor: bool, label: str) -> list[str]:
+        added = []
+        top = None
+        for r in (journals.get(kw) or {}).get("rows") or []:
+            if r["status"] != "keep":
+                continue
+            top = top or r["share"]
+            rel = r["share"] / top if top else 0.0
+            weight = round(lo + (hi - lo) * rel, 2)
+            strength = round(0.5 + 0.5 * rel, 2) if anchor else 0.0
+            why = f"{label}{r['why']}"
+            rec = core.get(r["id"])
+            if rec is None:
+                rec = core[r["id"]] = {"id": r["id"], "name": r["name"], "tier": "core", "weight": weight,
+                                       "strength": strength, "anchor": anchor, "group": kw, "found_by": [],
+                                       "shares": {}, "lifts": {}, "whys": [], "name_hit": False, "journal": True,
+                                       **{x: r.get(x, "") for x in ("subfield_id", "subfield", "field_id", "field")}}
+                added.append(r["id"])
+            else:
+                if anchor and strength > rec["strength"]:
+                    rec["strength"], rec["anchor"] = strength, True
+                if weight > rec["weight"]:
+                    rec["weight"], rec["group"] = weight, kw
+            if kw not in rec["found_by"]:
+                rec["found_by"].append(kw)
+            rec["shares"].setdefault(f"{kw} (journals)", r["share"])
+            rec["lifts"].setdefault(f"{kw} (journals)", r["lift"])
+            rec["whys"].append(why)
+        return added
+
     # specific keywords: the anchor of the field
     core: dict[str, dict] = {}
     for k in per_kw:
@@ -536,6 +722,20 @@ def pick_core(searches: list, base: dict, meta: dict, opts: dict) -> tuple[dict,
             rec["name_hit"] = rec["name_hit"] or r["name_hit"]
             if strength > rec["strength"]:
                 rec["strength"], rec["weight"], rec["group"] = strength, weight, k["keyword"]
+    journal_added = {}
+    for k in per_kw:
+        if not k["broad"] and (journals.get(k["keyword"]) or {}).get("rows"):
+            journal_added[k["keyword"]] = add_journal_topics(k["keyword"], opts["core_floor"], 1.0, True,
+                                                             "journals: ")
+    specific_anchor = any(c["anchor"] for c in core.values())
+    for k in per_kw:
+        if k["broad"] and any(r["status"] == "keep" for r in (journals.get(k["keyword"]) or {}).get("rows") or []):
+            if specific_anchor:
+                lo, hi, anchor = opts["broad_weight"], opts["core_floor"], False
+            else:
+                lo, hi, anchor = opts["core_floor"], 1.0, True
+            journal_added[k["keyword"]] = add_journal_topics(k["keyword"], lo, hi, anchor, "journals: ")
+            k["by_journals"] = True
     if len(core) > opts["max_core"]:
         order = sorted(core.values(), key=lambda c: (-c["strength"], -sum(c["shares"].values()), c["id"]))
         for c in order[opts["max_core"]:]:
@@ -545,7 +745,8 @@ def pick_core(searches: list, base: dict, meta: dict, opts: dict) -> tuple[dict,
                     if r["id"] == c["id"] and r["status"] == "keep":
                         r["status"], r["why"] = "drop", f'beyond the {opts["max_core"]} strongest core topics'
     for c in core.values():
-        c.update(place(meta.get(c["id"]) or {}))
+        if meta.get(c["id"]) or not c.get("subfield_id"):
+            c.update(place(meta.get(c["id"]) or {}))
     # the subfields the specific keywords point to: those holding several core topics
     where, members = subfield_index(meta)
     counts = Counter(c.get("subfield_id") for c in core.values() if c.get("subfield_id"))
@@ -557,6 +758,16 @@ def pick_core(searches: list, base: dict, meta: dict, opts: dict) -> tuple[dict,
         kw = k["keyword"]
         head = (f'"{kw}" is too broad: {k["total"]:,} works mention it and its strongest topic '
                 f'({k["top_name"] or "none"}) holds only {pct(k["top"])} of them.')
+        if k.get("by_journals"):
+            je = journals.get(kw) or {}
+            for r in k["rows"]:
+                r["status"], r["why"] = "drop", (f'"{kw}" is broad in text; its topics come from the journals '
+                                                 f'named after it')
+            names = ", ".join(j["name"] for j in (je.get("journals") or [])[:4])
+            notes.append(f'"{kw}" is broad in text ({k["total"]:,} works mention it; the strongest topic holds only '
+                         f'{pct(k["top"])}), so its topics come from {len(je.get("journals") or [])} journals named '
+                         f'after it ({names}): {len(journal_added.get(kw) or [])} topic(s).')
+            continue
         if not core:
             for r in k["rows"]:
                 r["status"], r["why"] = "drop", f'"{kw}" is too broad and no specific keyword gives it a context'
@@ -595,8 +806,11 @@ def pick_core(searches: list, base: dict, meta: dict, opts: dict) -> tuple[dict,
     info = {"context_subfields": sorted(context), "broad": [k["keyword"] for k in per_kw if k["broad"]],
             "notes": notes, "subfield_core_counts": dict(counts),
             "per_keyword": [{"keyword": k["keyword"], "total": k["total"], "top": k["top"], "top_name": k["top_name"],
-                             "broad": k["broad"], "kept": sum(1 for r in k["rows"] if r["status"] == "keep")}
-                            for k in per_kw]}
+                             "broad": k["broad"], "kept": sum(1 for r in k["rows"] if r["status"] == "keep"),
+                             "journal_topics": len(journal_added.get(k["keyword"]) or []),
+                             "journals": [j["name"] for j in (journals.get(k["keyword"]) or {}).get("journals") or []]}
+                            for k in per_kw],
+            "journal_added": journal_added}
     rows = [r for k in per_kw for r in k["rows"]]
     return core, rows, info
 
@@ -1019,7 +1233,11 @@ def expand(cfg: dict, keywords, http, log=print, opts: dict | None = None) -> di
                 if share >= opts["min_share"] or (tid in s["name_hits"] and share >= opts["name_match_min_share"]):
                     need.add(tid)
         meta.update(client.topics(sorted(t for t in need if "subfield" not in (meta.get(t) or {}))))
-        core, core_rows, info = pick_core(searches, base, meta, opts)
+        journals = journal_step(client, searches, base, meta, opts, log)
+        res["journal_evidence"] = {kw: {k: v for k, v in je.items() if k != "rows"} | {
+            "topics": [{k: r[k] for k in ("id", "name", "share", "lift", "journals", "status", "why")}
+                       for r in je["rows"][:40]]} for kw, je in journals.items()}
+        core, core_rows, info = pick_core(searches, base, meta, opts, journals)
         res["core_rows"], res["core_info"] = core_rows, info
         notes.extend(info["notes"])
         for n in info["notes"]:
@@ -1069,6 +1287,10 @@ def expand(cfg: dict, keywords, http, log=print, opts: dict | None = None) -> di
     res["core"] = sorted(core.values(), key=lambda c: (-c["weight"], c["id"]))
     res["adjacent"] = sorted(adjacent.values(), key=lambda a: (-a["weight"], a["id"]))
     res["subfield"] = sorted(subfield.values(), key=lambda s: (-s["authors"], s["id"]))
+    res["themes"] = topic_themes(res)
+    if res["themes"]:
+        log("Topic groups (OpenAlex subfields; leave out a group that is not your field): " + "; ".join(
+            f'{g["name"]} ({len(g["topics"])})' for g in res["themes"][:12]) + (" ..." if len(res["themes"]) > 12 else ""))
     try:
         res["translations"] = translate(client, keywords, opts["languages"], log)
     except Exception as exc:                       # Wikidata trouble never stops the run
@@ -1088,6 +1310,76 @@ def expand(cfg: dict, keywords, http, log=print, opts: dict | None = None) -> di
     log(f"Requests (OpenAlex and Wikidata): {res['cost']['requests']}, {res['cost']['cache_hits']} answered from "
         f"the cache; OpenAlex cost ${res['cost']['openalex_usd']:.4f}")
     return res
+
+
+def journal_step(client, searches: list, base: dict, meta: dict, opts: dict, log=print) -> dict:
+    """Journal evidence (2b) for the keywords that need it: keyword -> journal_evidence(...)."""
+    mode = opts.get("journal_evidence", "auto")
+    if mode == "never":
+        return {}
+    tax = None
+    out = {}
+    for s in searches:
+        kw, n_all = s["keyword"], s.get("total") or 0
+        groups = sorted(s.get("groups") or [], key=lambda g: -g[2])
+        top = groups[0][2] / n_all if groups and n_all else 0.0
+        broad = bool(groups) and top < opts["broad_below"]
+        if tax is None:
+            tax = client.taxonomy() or []
+        named = taxonomy_matches(kw, tax)
+        if not wants_journals(mode, broad, named):
+            continue
+        targets = {t["field_id"] for t in named if t["field_id"]}
+        if not targets:
+            targets = {place(meta.get(g[0]) or {})["field_id"] for g in groups[:3]} - {""}
+        je = journal_evidence(kw, client.sources(kw), targets, base, meta, opts)
+        je["named"] = [f'{t["kind"]} "{t["name"]}"' for t in named]
+        je["broad"] = broad
+        out[kw] = je
+        kept = [r for r in je["rows"] if r["status"] == "keep"]
+        log(f'  "{kw}": {len(je["journals"])} journals named after it'
+            + (f' ({", ".join(j["name"] for j in je["journals"][:3])}{" ..." if len(je["journals"]) > 3 else ""})'
+               if je["journals"] else "") + f"; {len(kept)} journal topics"
+            + (f'; names OpenAlex {", ".join(je["named"][:2])}' if je["named"] else ""))
+    need = {r["id"] for je in out.values() for r in je["rows"] if r["status"] == "keep"}
+    missing = sorted(t for t in need if "subfield" not in (meta.get(t) or {}))
+    if missing:
+        meta.update(client.topics(missing))
+    return out
+
+
+def topic_themes(res: dict) -> list[dict]:
+    """Topic groups for the user: every kept topic under its OpenAlex subfield, biggest groups first. Each topic
+    gets "theme" (the group's name)."""
+    groups: dict[str, dict] = {}
+    for tier in TIERS:
+        for t in res.get(tier) or []:
+            name = t.get("subfield") or t.get("field") or "Other"
+            t["theme"] = name
+            g = groups.setdefault(name, {"name": name, "field": t.get("field") or "", "topics": [], "core": 0,
+                                         "adjacent": 0, "subfield": 0, "weight": 0.0, "keywords": []})
+            if t["id"] in g["topics"]:
+                continue
+            g["topics"].append(t["id"])
+            g[tier] += 1
+            g["weight"] += float(t.get("weight") or 0.0)
+            for kw in (t.get("found_by") or []) if tier == "core" else []:
+                if kw not in g["keywords"]:
+                    g["keywords"].append(kw)
+    out = sorted(groups.values(), key=lambda g: (-g["core"], -g["weight"], g["name"]))
+    for g in out:
+        g["weight"] = round(g["weight"], 2)
+    return out
+
+
+def drop_themes(res: dict, names) -> dict:
+    """A copy of a build without the topic groups named (what the app does when a group is left out)."""
+    drop = {str(n) for n in names or []}
+    out = dict(res)
+    for tier in TIERS:
+        out[tier] = [dict(t) for t in res.get(tier) or [] if (t.get("theme") or t.get("subfield") or "") not in drop]
+    out["themes"] = [g for g in res.get("themes") or [] if g["name"] not in drop]
+    return out
 
 
 def tier_weights(res: dict, tiers=TIERS) -> dict:
@@ -1255,6 +1547,29 @@ def write_excel(res: dict, path: Path) -> Path:
             for col in range(1, 5):
                 ws.cell(row=row, column=col).fill = fill
     ws.auto_filter.ref = ws.dimensions
+
+    ws = wb.create_sheet("Topic groups")
+    _header(ws, [("Topic group (OpenAlex subfield)", 40), ("Field", 30), ("Core", 7), ("Adjacent", 9),
+                 ("Subfield", 9), ("Sum of weights", 10), ("Found by keyword", 30), ("Topics", 90)])
+    names = {t["id"]: t.get("name", "") for tier in TIERS for t in res.get(tier) or []}
+    for g in res.get("themes") or []:
+        ws.append([g["name"], g["field"], g["core"], g["adjacent"], g["subfield"], g["weight"],
+                   ", ".join(g["keywords"]), "; ".join(names.get(t, t) for t in g["topics"])])
+        ws.cell(row=ws.max_row, column=8).alignment = WRAP
+    ws.append([])
+    ws.append(["Leave out a whole group in the app (Build my field) when it is not your field, e.g. pharmacy practice "
+               "or health policy when you look for pharmaceutical scientists."])
+
+    ws = wb.create_sheet("Keyword journals")
+    _header(ws, [("Keyword", 24), ("Why journals", 34), ("Journal", 50), ("Works", 9), ("Core journal", 8)])
+    for kw, je in (res.get("journal_evidence") or {}).items():
+        why = ("broad in text" if je.get("broad") else "") + ("; " if je.get("broad") and je.get("named") else "") + \
+            ("names " + ", ".join(je.get("named") or []) if je.get("named") else "")
+        if not je.get("journals"):
+            ws.append([kw, why or "every keyword", "no journal named after it in the keyword's fields", None, ""])
+        for j in je.get("journals") or []:
+            ws.append([kw, why or "every keyword", j["name"], j["works"], "Yes" if j.get("is_core") else ""])
+            _link(ws.cell(row=ws.max_row, column=3), f"https://openalex.org/{j['id']}")
 
     ws = wb.create_sheet("Keywords")
     _header(ws, [("Keyword", 34), ("For your keyword", 22), ("Score", 8), ("Source", 40), ("From topics", 70)])

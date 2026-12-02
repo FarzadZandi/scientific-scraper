@@ -8,6 +8,10 @@ Active in the field: enough works in the field's core topics there (institution 
 or enough people there on the finder's lists; banks, ministries, UN bodies and funders get no target.
 Confirmed: a rank that ORCID states (professor, associate or assistant professor), or a title on the
 institution's own website (find_on_websites.bat) with at least web_complement.count_confidence.
+At a research institute or hospital (coverage.institute_leaders, default on) a research leader confirms a PI too:
+an ORCID role title such as group leader, head of department or director, or the website title classes "Group
+leader or PI", "Chair or head" and "Director of research" (non-university institutes rarely give professor titles).
+International federations, societies and associations get no target.
 
 Results of the website step (Web_complement_*.json) for the same field are merged. With web_merge: strict (the
 default until the website step is trusted on new sites) only people with a professor title whose own line or unit
@@ -55,7 +59,13 @@ DEFAULTS = {
                       r"\bunicef\b", r"world health organi", r"international monetary fund", r"\boecd\b",
                       r"european commission", r"\beurostat\b", r"european parliament", r"research council",
                       r"forschungsgemeinschaft", r"science fund", r"nationalfonds", r"\bfwf\b",
-                      r"european research council", r"volkswagenstiftung"],
+                      r"european research council", r"volkswagenstiftung",
+                      # international federations, societies and associations (members, not employees)
+                      r"\b(international|world|global|european)\b.*\b(federation|society|association|union|alliance)\b"
+                      r"(?!.*(universit|institut|hospital|klinik))"],
+    # at a research institute or hospital, a confirmed research leader (group leader, head of department,
+    # director) counts toward the target like a professor
+    "institute_leaders": True,
     "web_title_bonus": 5,       # Supervisor score points for a title confirmed on the institution's website
     "merge_web": True,          # merge the website step's results (Web_complement_*.json) into the workbook
     # strict: only people with a professor title whose own line or unit names a specific term of your field are
@@ -67,6 +77,7 @@ DEFAULTS = {
     "search_categories": ["university", "research institute", "hospital"],   # what the app's website search reads
 }
 PROFESSOR_CLASSES = {"Professor", "Associate professor", "Assistant professor", "Junior professor"}
+LEADER_CLASSES = {"Group leader or PI", "Chair or head", "Director of research"}     # web_find.LEAD_CLASSES
 WEB_CHECK_SHEET = "Website - to check"
 CATEGORIES = ("university", "research institute", "hospital")
 CATEGORY_TITLE = {"university": "University", "research institute": "Research institute", "hospital": "Hospital",
@@ -115,6 +126,7 @@ def settings(cfg: dict) -> dict:
     s["worklist_size"] = max(1, int(s["worklist_size"] or 20))
     s["web_title_bonus"] = max(0.0, float(s["web_title_bonus"] or 0))
     s["merge_web"] = bool(s["merge_web"])
+    s["institute_leaders"] = bool(s["institute_leaders"])
     s["web_results_days"] = max(0, int(s["web_results_days"] or 0))
     s["search_categories"] = categories(s.get("search_categories")) or list(CATEGORIES)
     # the targets and what counts are the website step's settings, so both tools agree
@@ -675,10 +687,24 @@ class Result:
                 f"{t['research institute'][0] + t['hospital'][0]} institutes and hospitals reached the target")
 
 
-def _confirmed_by_finder(p, s: dict) -> bool:
+def _confirmed_by_finder(p, s: dict, category: str = "") -> bool:
     if p.rank_source == "ORCID role title" and p.rank in CONFIRMED_RANKS:
         return True
+    if s.get("institute_leaders") and category in ("research institute", "hospital") and _leads_research(p):
+        return True
     return bool(s["count_estimated_ranks"] and not p.list_band and str(p.rank).startswith(ESTIMATED_SENIOR))
+
+
+def _leads_research(p) -> bool:
+    """An ORCID role title of a research leader (group leader, head of department, director, PI)."""
+    from .finder import research_leader
+    return bool(getattr(p, "role_title", "")) and research_leader(p.role_title)
+
+
+def is_leader_class(w: dict) -> bool:
+    """A website title class of a research leader, at a research institute or hospital."""
+    cat = str(w.get("category") or "").lower()
+    return str(w.get("title_class") or "") in LEADER_CLASSES and cat in ("research institute", "hospital")
 
 
 def build(cfg: dict, people: list, more: list, below: list, info: dict | None, out_dir: Path,
@@ -711,7 +737,7 @@ def build(cfg: dict, people: list, more: list, below: list, info: dict | None, o
         specific = specific_terms(cfg)
         kept = []
         for w in web["people"]:
-            why = strict_why_not(w, specific)
+            why = strict_why_not(w, specific, s["institute_leaders"])
             if why:
                 to_check.append({**w, "_why_not": why})
             else:
@@ -854,7 +880,7 @@ def build(cfg: dict, people: list, more: list, below: list, info: dict | None, o
             w = web_of.get(id(p))
             web_ok = w is not None and _conf(w) >= need
             web_place = uni.for_web(w) if web_ok else None
-            if _confirmed_by_finder(p, s) or (web_ok and web_place is home):
+            if _confirmed_by_finder(p, s, home.category) or (web_ok and web_place is home):
                 home.confirmed.setdefault(pk, (p.name, where))
             if web_ok and web_place is not home:
                 web_place.confirmed.setdefault(pk, (p.name, f"website; listed at {p.institution}"))
@@ -932,9 +958,10 @@ def specific_terms(cfg: dict) -> set[str]:
     return {t for t in out if len(t) >= 3}
 
 
-def strict_why_not(w: dict, specific: set[str]) -> str:
-    """Why a website person is not merged under web_merge: strict ('' = merged)."""
-    if str(w.get("title_class") or "") not in PROFESSOR_CLASSES:
+def strict_why_not(w: dict, specific: set[str], leaders: bool = True) -> str:
+    """Why a website person is not merged under web_merge: strict ('' = merged). At a research institute or hospital
+    a research leader's title counts like a professor title (institute_leaders)."""
+    if str(w.get("title_class") or "") not in PROFESSOR_CLASSES and not (leaders and is_leader_class(w)):
         return f"title class '{w.get('title_class') or '?'}' is not a professor title"
     match = str(w.get("field_match") or "")
     if match not in ("own line", "unit"):

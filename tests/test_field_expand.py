@@ -74,6 +74,28 @@ class FakeHttp:
         assert ("api_key" in p) == self.key, p
         self.stats["openalex_cost_usd"] += 0.001 if any(k.startswith("search") for k in p) else 0.0001
         path = urlsplit(url).path
+        if path == "/fields":
+            seen = {tuple(v["field"]) for v in OA["topics"].values()}
+            return {"results": [{"id": f"https://openalex.org/fields/{f}", "display_name": n} for f, n in sorted(seen)]}
+        if path == "/subfields":
+            if int(p.get("page", 1)) > 1:
+                return {"results": []}
+            seen = {(tuple(v["subfield"]), tuple(v["field"])) for v in OA["topics"].values()}
+            return {"results": [{"id": f"https://openalex.org/subfields/{sf}", "display_name": sn,
+                                 "field": {"id": f"https://openalex.org/fields/{f}", "display_name": fn}}
+                                for (sf, sn), (f, fn) in sorted(seen)]}
+        if path == "/sources":
+            assert p["filter"] == "type:journal" and "topics" in p["select"]
+            out = []
+            for src in OA.get("sources", {}).get(p["search"], []):
+                topics = []
+                for tid, count in src["topics"]:
+                    t = topic_obj(tid)
+                    topics.append({"id": t["id"], "display_name": t["display_name"], "count": count,
+                                   "subfield": t["subfield"], "field": t["field"]})
+                out.append({"id": f"https://openalex.org/{src['id']}", "display_name": src["name"],
+                            "works_count": src["works"], "is_core": src.get("core", True), "topics": topics})
+            return {"results": out}
         if path == "/topics":
             if "search" in p:
                 return {"results": [topic_obj(t) for t in OA["name_hits"].get(p["search"].strip('"'), [])]}
@@ -318,8 +340,11 @@ def test_management_field():
         # workbook
         path = fe.write_excel(res, Path(tmp) / "out" / "Field_test.xlsx")
         book = load_workbook(path)
-        assert book.sheetnames == ["Topics", "Keywords", "Translations", "Wikidata choices", "Journals",
-                                   "Keyword searches", "Read me"]
+        assert book.sheetnames == ["Topics", "Topic groups", "Keyword journals", "Keywords", "Translations",
+                                   "Wikidata choices", "Journals", "Keyword searches", "Read me"]
+        # topic groups: every kept topic sits in its OpenAlex subfield
+        assert {g["name"] for g in res["themes"]} >= {"Strategy and Management"}
+        assert all(t.get("theme") for tier in fe.TIERS for t in res[tier])
         ws = book["Topics"]
         rows = list(ws.iter_rows(min_row=2, values_only=True))
         tiers = [r[0] for r in rows]
@@ -592,7 +617,109 @@ def test_bat_file():
     assert "--write --keep-current --no-excel" in text and "if errorlevel 3" in text
 
 
+# ----------------------------------------------------------------------------- broad lab-science words
+def _ph_topic(name, sub, field, size, core_share=0.8):
+    return {"name": name, "subfield": list(sub), "field": list(field), "size": size, "core_share": core_share}
+
+
+HP, MED, PH, MB = ("36", "Health Professions"), ("27", "Medicine"), ("30", "Pharmacology, Toxicology and Pharmaceutics"), \
+    ("13", "Biochemistry, Genetics and Molecular Biology")
+PHARMA_OA = {
+    "total": 1_000_000, "core_total": 700_000, "first_page": 5,
+    "topics": {
+        "T901": _ph_topic("Pharmacy and Medical Practices", ("3611", "Pharmacy"), HP, 2000),
+        "T902": _ph_topic("Medication Adherence and Compliance", ("3611", "Pharmacy"), HP, 1500),
+        "T903": _ph_topic("Smoking Behavior and Cessation", ("2739", "Public Health"), MED, 3000),
+        "T904": _ph_topic("Drug Solubulity and Delivery Systems", ("3003", "Pharmaceutical Science"), PH, 1200),
+        "T905": _ph_topic("Advanced Drug Delivery Systems", ("3003", "Pharmaceutical Science"), PH, 1300),
+        "T906": _ph_topic("Computational Drug Discovery Methods", ("3002", "Drug Discovery"), PH, 1500),
+        "T907": _ph_topic("Pharmacological Receptor Mechanisms and Effects", ("3004", "Pharmacology"), PH, 900),
+        "T908": _ph_topic("Receptor Mechanisms and Signaling", ("1312", "Molecular Biology"), MB, 1800),
+        "T909": _ph_topic("Inflammatory Bowel Disease", ("2715", "Gastroenterology"), MED, 4000),
+        "T910": _ph_topic("Cancer research", ("2730", "Oncology"), MED, 400_000),
+        "T911": _ph_topic("Other research", ("1312", "Molecular Biology"), MB, 580_000),
+    },
+    "searches": {
+        "pharmacy": {"total": 1000, "groups": [["T901", 420], ["T902", 230], ["T903", 5], ["T910", 30]]},
+        # a discipline name in text: mostly adjectives in clinical papers, the best topic holds only 3%
+        "pharmacology": {"total": 10000, "groups": [["T903", 310], ["T906", 300], ["T909", 260], ["T907", 200],
+                                                    ["T908", 150], ["T910", 900], ["T911", 900]]},
+    },
+    "name_hits": {},
+    "sources": {
+        "pharmacology": [
+            {"id": "S1", "name": "British Journal of Pharmacology", "works": 20000,
+             "topics": [["T908", 4000], ["T907", 3000], ["T906", 1500], ["T911", 2500]]},
+            {"id": "S2", "name": "European Journal of Pharmacology", "works": 30000,
+             "topics": [["T908", 5000], ["T907", 4000], ["T904", 900], ["T911", 4000]]},
+            {"id": "S3", "name": "Molecular Pharmacology", "works": 10000,
+             "topics": [["T908", 2500], ["T906", 1200], ["T907", 900]]},
+            # another sense of the word: a gut journal whose topics are outside the keyword's field
+            {"id": "S4", "name": "Alimentary Pharmacology & Therapeutics", "works": 15000,
+             "topics": [["T909", 9000], ["T903", 500]]},
+            {"id": "S5", "name": "Pharmacy Practice", "works": 2000, "topics": [["T901", 900]]},
+        ],
+    },
+    "topic_authors": {"T901": [["A1", 5]], "T902": [["A1", 3]], "T907": [["A2", 6]], "T908": [["A2", 4]],
+                      "T906": [["A3", 5]], "T904": [["A3", 2]]},
+    "authors": {"A1": [["T901", 5], ["T902", 3]], "A2": [["T907", 6], ["T908", 4]], "A3": [["T906", 5], ["T904", 2]]},
+}
+
+
+def test_lab_field_journals():
+    """A broad discipline word ("pharmacology") takes its topics from the journals named after it, not from the
+    subfields of another keyword ("pharmacy"); the result is grouped by subfield and a group can be left out."""
+    global OA
+    saved, OA = OA, PHARMA_OA
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = config.load(make_cfg(Path(tmp)))
+            res = fe.expand(cfg, ["pharmacy", "pharmacology"], FakeHttp(), log=QUIET)
+            core = {c["id"]: c for c in res["core"]}
+            assert {"T901", "T902"} <= set(core), sorted(core)                      # pharmacy practice, from text
+            assert {"T907", "T908", "T906"} <= set(core), sorted(core)              # pharmacology, from its journals
+            assert "T903" not in core and "T909" not in core, sorted(core)          # adjectives, the gut journal
+            assert all(0.6 <= core[t]["weight"] <= 0.75 for t in ("T907", "T908", "T906"))
+            assert all(core[t]["weight"] >= 0.75 for t in ("T901", "T902"))
+            je = res["journal_evidence"]["pharmacology"]
+            assert {j["name"] for j in je["journals"]} == {"British Journal of Pharmacology",
+                                                           "European Journal of Pharmacology", "Molecular Pharmacology"}
+            assert any("journals named" in n for n in res["notes"]), res["notes"]
+            groups = {g["name"]: g for g in res["themes"]}
+            assert {"Pharmacy", "Pharmacology", "Molecular Biology", "Drug Discovery"} <= set(groups), sorted(groups)
+            assert set(groups["Pharmacy"]["topics"]) == {"T901", "T902"}
+            kept = fe.drop_themes(res, ["Pharmacy"])
+            assert not {"T901", "T902"} & {t["id"] for t in kept["core"]} and "T907" in {t["id"] for t in kept["core"]}
+            vals = fe.config_values(kept, {}, False, False)
+            assert "T901" not in vals["topic_weights"] and "T907" in vals["topic_weights"]
+            path = fe.write_excel(res, Path(tmp) / "out" / "Field_pharma.xlsx")
+            book = load_workbook(path)
+            names = [r[0] for r in book["Topic groups"].iter_rows(min_row=2, values_only=True) if r[0]]
+            assert "Pharmacy" in names and "Pharmacology" in names
+
+            # the discipline word alone: its journal topics are the centre of the field (no "too broad, nothing")
+            res = fe.expand(cfg, ["pharmacology"], FakeHttp(), log=QUIET)
+            core = {c["id"]: c for c in res["core"]}
+            assert {"T907", "T908", "T906"} <= set(core) and core["T908"]["weight"] == 1.0, core
+            assert any(c["anchor"] for c in core.values())
+
+            # switched off: the old behaviour (a broad word alone adds nothing)
+            cfg2 = dict(cfg, field_expansion={"journal_evidence": False})
+            res = fe.expand(cfg2, ["pharmacology"], FakeHttp(), log=QUIET)
+            assert not res["core"] and not res.get("journal_evidence")
+            assert fe.settings(cfg2)["journal_evidence"] == "never"
+    finally:
+        OA = saved
+    # the stems used to match keywords, journal names and OpenAlex subfields
+    assert fe.stem("pharmaceutical") == fe.stem("pharmaceutics") == "pharmaceut"
+    assert fe.stem("pharmacology") == fe.stem("pharmacological") != fe.stem("pharmacy")
+    assert fe.names_keyword("pharmaceutical science", "European Journal of Pharmaceutical Sciences")
+    assert not fe.names_keyword("pharmacology", "Pharmacy Practice")
+    print("broad lab words: journal evidence and topic groups OK")
+
+
 if __name__ == "__main__":
+    test_lab_field_journals()
     test_helpers()
     test_management_field()
     test_medieval_history()

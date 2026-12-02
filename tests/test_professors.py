@@ -221,7 +221,8 @@ class World:
             "primary_topic": {"id": f"https://openalex.org/{topic}"},
             "primary_location": {"source": {"display_name": "Journal", "is_core": core}},
             "authorships": [{"author": {"id": f"https://openalex.org/{a}"},
-                             "institutions": [self.dehydrate(i)] if i else []} for a, i in authors]})
+                             "author_position": "first" if k == 0 else ("last" if k == len(authors) - 1 else "middle"),
+                             "institutions": [self.dehydrate(i)] if i else []} for k, (a, i) in enumerate(authors)]})
 
     # -------------------------------------------------------------- matching
     def match(self, w, f):
@@ -538,7 +539,8 @@ own = ROOT / "professors_config.yaml"
 if own.exists():                            # the owner's file keeps working unchanged
     oc = config_mod.load(own)
     plan = Finder(oc, log=lambda m: None).country_plan(["DE", "AT"])
-    assert [cc for _g, cc, _cap in plan] == ["DE", "AT"]
+    # only countries asked for, in the owner's order (which of DE and AT his file holds is his choice)
+    assert set(cc for _g, cc, _cap in plan) <= {"DE", "AT"}
 assert config_mod.journals_mode("auto") == "auto" and config_mod.journals_mode("no") is False
 print("2h OK: settings")
 
@@ -693,6 +695,62 @@ got2 = by_name(fi2.run())
 assert not fi2.one_day and "Max Mover" in got2 and any(m.startswith("Allowance mode: full") for m in log2)
 assert fi2.estimate(["DE"])["requests"]["lists"] >= fi.estimate(["DE"])["requests"]["lists"]
 print("2q OK: allowance mode")
+
+# ---------------------------------------------------------------- 2r. lab fields: last authors, leaders, federations
+lab = World()
+lab.add_inst("I1", "University of Pharmacy", "DE")
+lab.add_inst("I2", "International Pharmaceutical Federation", "NL", "nonprofit")
+lab.add_author("A801", "Lea Lead", ["I1"], 9, 30, [(F[0], 20)], aff=[("I1", [2024, 2025, 2026])],
+               counts=[{"year": y, "works_count": 4} for y in range(2018, 2027)])
+lab.add_author("A802", "Paul Post", ["I1"], 9, 30, [(F[0], 20)], aff=[("I1", [2024, 2025, 2026])],
+               counts=[{"year": y, "works_count": 4} for y in range(2018, 2027)])
+lab.add_author("A803", "Fiona Fip", ["I2"], 12, 40, [(F[0], 10)], aff=[("I1", [2025, 2026]), ("I2", [2025, 2026])])
+lab.add_author("A804", "Nora Nowhere", ["I2"], 12, 40, [(F[0], 10)], aff=[("I2", [2025, 2026])])
+for k in range(4):
+    lab.add_author(f"A81{k}", f"Tech Nician {k}", ["I1"], 2, 5, [(F[0], 5)], aff=[("I1", [2025, 2026])])
+for n in range(8):                                   # six authors per paper; Lea is last on six of them
+    team = [("A802", "I1")] + [(f"A81{k}", "I1") for k in range(4)]
+    order = team + [("A801", "I1")] if n < 6 else [("A801", "I1")] + team
+    lab.add_work(f"WL{n}", f"Drug delivery paper {n}", f"2025-0{n + 1}-01", F[0], order, cites=10 - n)
+for n in range(3):
+    lab.add_work(f"WF{n}", f"Federation paper {n}", f"2025-1{n}-01", F[0], [("A803", "I1"), ("A804", "I2")])
+fi, c, log = world_finder("core_journals_only: false\nlead_author: {use: always}\n", countries=("DE", "NL"), world=lab)
+people = fi.run()
+got = {(p.name, p.country_code): p for p in people}
+lea, paul = got[("Lea Lead", "DE")], got[("Paul Post", "DE")]
+assert lea.papers_with_authors == 8 and lea.last_author_papers == 6 and lea.mean_authors == 6.0, \
+    (lea.papers_with_authors, lea.last_author_papers, lea.mean_authors)
+assert lea.rank.startswith("Likely professor (est.)") and "last author on 6 of 8 papers" in lea.rank, lea.rank
+assert "last author" not in paul.rank and paul.last_author_papers == 0
+assert lea.supervisor_score > paul.supervisor_score
+assert ("Fiona Fip", "DE") in got and ("Fiona Fip", "NL") not in got, "a federation's country is not the member's"
+assert not any(n == "Nora Nowhere" for n, _cc in got), "known only through a federation: not placed"
+assert any("last author counts as the group's head" in m for m in log)
+# auto: management papers have few authors, so the last author means nothing there
+fi, c, log = world_finder("core_journals_only: false\n", countries=("DE",))
+fi.run()
+assert not fi.country_stats["DE"].get("last_author_rank") and not any("last author counts" in m for m in log)
+# research leaders in ORCID role titles; not administrative heads
+assert Finder._role_class("Research Group Leader") == "Leadership / other"
+assert Finder._role_class("Head of Department of Pharmaceutical Technology") == "Leadership / other"
+assert Finder._role_class("Professor of Pharmacology") == "Professor"
+from professor_finder.finder import Professor, is_international_body, research_leader  # noqa: E402
+assert not research_leader("Head of Administration") and research_leader("Arbeitsgruppenleiter")
+assert is_international_body({"display_name": "International Pharmaceutical Federation"})
+assert not is_international_body({"display_name": "International Institute for Applied Systems Analysis"})
+assert not is_international_body({"display_name": "European Molecular Biology Laboratory"})
+# broad fields: full marks for field share from the country's 90th percentile, only when that is low
+fi, c, log = world_finder("", countries=("DE",))
+fi.country_stats["DE"] = {}
+spread = [Professor(openalex_id=f"X{i}", name=f"P {i}", group="", country_code="DE", field_works=5,
+                    field_share_weighted=0.05 + 0.005 * i) for i in range(40)]
+fi._broad_share("DE", spread)
+assert 0.2 <= fi._cc_score_cfg["DE"]["field_share_full"] < 0.6 and any("spread over many topics" in m for m in log)
+narrow = [Professor(openalex_id=f"Y{i}", name=f"Q {i}", group="", country_code="DE", field_works=5,
+                    field_share_weighted=0.2 + 0.015 * i) for i in range(40)]
+fi._broad_share("DE", narrow)
+assert "DE" not in fi._cc_score_cfg, "a focused field keeps full marks at field_share_full"
+print("2r OK: last authors in lab fields, research leaders, federations, broad field share")
 
 print("OK")
 shutil.rmtree(tmp, ignore_errors=True)

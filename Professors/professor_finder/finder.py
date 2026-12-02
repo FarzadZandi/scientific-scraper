@@ -25,15 +25,26 @@ Supervisor score -> details for each country's best-scored people -> cap per cou
    read with one date-sorted query per group of up to 10 authors and filtered locally (exact field-paper
    count, key paper, latest field paper, fit), and ORCID (role title, links). A rank removes a person only
    when ORCID states it and it is in exclude_ranks; an estimated rank in that list lowers the score instead.
+   In fields where papers have many authors (median of at least lead_author.min_mean_authors authors per paper among
+   the people read in a country), the last author is usually the head of the group: an estimated rank becomes
+   "Likely professor (est.)" when the person is last author on at least lead_author.min_last_share of at least
+   lead_author.min_papers papers (with their author lists). An ORCID role title such as "group leader", "head of
+   department" or "director" counts as a leadership role.
 6. Final score, sort; the main list per country (score >= min_supervisor_score, at most max_per_country,
    0 = no cap), the next band for the sheet "More candidates" (more_candidates), then institution
    details, Wikidata and links for the rows shown.
+   Broad fields: when even the 90th percentile of a country's candidates has less than broad_field_share.below of
+   their topics in the field (lab sciences spread over many topics), full marks for field share start at that
+   percentile (never below broad_field_share.floor) instead of supervisor_score.field_share_full.
+Placement never uses an international federation, society or association (for example the International
+Pharmaceutical Federation): a person's country comes from their own institutions.
 """
 from __future__ import annotations
 
 import csv
 import json
 import math
+import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field, fields, asdict
@@ -75,6 +86,40 @@ DAILY_ALLOWANCE_USD = 1.0       # free OpenAlex allowance per day with a free ke
 PAPER_GROUP_AUTHORS = 10        # authors per paper query: OpenAlex slows OR-lists of more than 10 values
 PAPER_GROUP_WORKS = 1200        # expected papers per paper query (12 pages of 100)
 PAPER_MAX_AUTHORS = 25          # mean authors per paper above which papers are read one person at a time
+LEAD_DEFAULTS = {"use": "auto", "min_papers": 5, "min_last_share": 0.35, "min_mean_authors": 5.0}
+BROAD_SHARE_DEFAULTS = {"use": "auto", "below": 0.35, "floor": 0.2, "min_people": 30}
+# International federations, societies and associations: their address says nothing about where a member works
+INTERNATIONAL_BODY = re.compile(r"\b(international|world|global|european|internationale|europaische|europeenne)\b.*"
+                                r"\b(federation|society|association|union|alliance|council|network|consortium|"
+                                r"federacion|federazione|vereinigung|gesellschaft|societe)\b|"
+                                r"\bfederation (internationale|international)\b")
+NOT_A_BODY = re.compile(r"universit|institut|hospital|klinik|clinic|college|school|laborator|research cent|"
+                        r"\bcentre\b|\bcenter\b|academy of sciences")
+# ORCID role titles of research leaders that the role rules of scoring.py do not class as leadership
+LEADER_ROLE = re.compile(r"group lead|team lead|lab(oratory)? (head|lead)|head of (the )?(research |junior )?(lab|"
+                         r"laboratory|group|department|division|unit|section|institute|research)|principal investigator|"
+                         r"\bpi\b|(forschungs|arbeits|nachwuchs)?gruppenleit|abteilungsleit|institutsleit|"
+                         r"\bdirect(or|eur|rice)\b|\bdirektor")
+NOT_RESEARCH_LEAD = re.compile(r"administrat|finance|human resource|personnel|communication|press|marketing|"
+                               r"\bit\b|office|library|facility manag|operations|verwaltung")
+
+
+def is_international_body(inst: dict) -> bool:
+    """An international federation, society or association (not a university, institute or hospital)."""
+    name = fold((inst or {}).get("display_name") or "")
+    return bool(INTERNATIONAL_BODY.search(name)) and not NOT_A_BODY.search(name)
+
+
+def research_leader(role_title: str) -> bool:
+    t = fold(role_title or "")
+    return bool(t.strip()) and bool(LEADER_ROLE.search(t)) and not NOT_RESEARCH_LEAD.search(t)
+
+
+def _quantile(values, q: float) -> float:
+    v = sorted(values)
+    if not v:
+        return 0.0
+    return v[min(len(v) - 1, max(0, int(round(q * (len(v) - 1)))))]
 
 
 @dataclass
@@ -133,6 +178,10 @@ class Professor:
     web_evidence: str = ""          # that page
     web_confidence: str = ""        # high, medium or low
     scored: bool = True             # False: found on a website, no Supervisor score (not on the finder's lists)
+    # author positions on the person's papers in the window (read with their author lists)
+    papers_with_authors: int = 0
+    last_author_papers: int = 0
+    mean_authors: float = 0.0
 
 
 def score_order(p: Professor) -> tuple:
@@ -207,6 +256,15 @@ class Finder:
             self.lookup_min = max(2, self.lookup_min)
             self.profile_min_works = max(5, self.profile_min_works)
         self.below: list[dict] = []     # everyone who passed the floors but is on neither sheet
+        lead = {**LEAD_DEFAULTS, **(cfg.get("lead_author") or {})}
+        self.lead_mode = _mode(lead.get("use", "auto"))
+        self.lead = {k: float(lead.get(k) if lead.get(k) is not None else LEAD_DEFAULTS[k])
+                     for k in ("min_papers", "min_last_share", "min_mean_authors")}
+        broad = {**BROAD_SHARE_DEFAULTS, **(cfg.get("broad_field_share") or {})}
+        self.broad_mode = _mode(broad.get("use", "auto"))
+        self.broad = {k: float(broad.get(k) if broad.get(k) is not None else BROAD_SHARE_DEFAULTS[k])
+                      for k in ("below", "floor", "min_people")}
+        self._cc_score_cfg: dict[str, dict] = {}
         # one-day mode: the author lists of topic batches that hold only adjacent or subfield topics are
         # not read (people who publish only there have no core-topic paper and score low)
         self.list_on = [not (self.one_day and self.tiered and bp[0] == 0) for bp in self.batch_parts]
@@ -434,8 +492,10 @@ class Finder:
         return max(enumerate(insts), key=lambda e: self._inst_key(e[1], a, e[0]))[1]
 
     def _place(self, a: dict, cc: str) -> tuple[dict | None, str]:
-        """(institution, note): where the person is listed when scanning `cc`, or (None, "")."""
-        lki = [i for i in a.get("last_known_institutions") or [] if i.get("country_code")]
+        """(institution, note): where the person is listed when scanning `cc`, or (None, "").
+        International federations and societies are left out: their country is not the person's."""
+        lki = [i for i in a.get("last_known_institutions") or [] if i.get("country_code")
+               and not is_international_body(i)]
         here = [i for i in lki if i["country_code"] == cc]
         if here:
             primary = self._best(lki, a)
@@ -447,6 +507,7 @@ class Finder:
         y1 = int(self.cfg["to_year"])
         recent = [af["institution"] for af in a.get("affiliations") or []
                   if (af.get("institution") or {}).get("country_code") == cc
+                  and not is_international_body(af.get("institution"))
                   and any(y >= y1 - 1 for y in af.get("years") or [])]
         if not recent:
             return None, ""
@@ -483,14 +544,74 @@ class Finder:
         x = {"wfw": p.field_works_weighted, "fw": p.field_works, "estimated": p.field_works_estimated,
              "weighted": self.weighted, "share": p.field_share, "share_w": p.field_share_weighted,
              "fit": p.fit, "has_fit": bool(self.fit_compiled), "rank": p.rank, "rank_source": p.rank_source,
-             "role_class": classify_role(p.role_title) if p.role_title else "",
+             "role_class": self._role_class(p.role_title),
              "inst_type": RAW_TYPE.get(p.institution_type, p.institution_type), "inst_name": p.institution,
              "h": p.h_index, "recent": p.recent_works, "recent_years": self.recent_label,
              "targets": self.targets, "excluded": self.excluded, "institution_note": p.institution_source,
              "papers_none": getattr(p, "_papers_none", False),
              "no_core": self.tiered and getattr(p, "_core_fw", 1.0) < 0.5}
-        p.supervisor_score, p.score_parts, penalties = scoring.supervisor_score(x, self.score_cfg)
+        p.supervisor_score, p.score_parts, penalties = scoring.supervisor_score(
+            x, self._cc_score_cfg.get(p.country_code, self.score_cfg))
         p.why_listed = scoring.why_listed(x, penalties)
+
+    @staticmethod
+    def _role_class(role_title: str) -> str:
+        """The role class of an ORCID role title; research leaders (group leader, head of department, director)
+        count as leadership even where the role rules see 'researcher' or nothing."""
+        if not role_title:
+            return ""
+        c = classify_role(role_title)
+        if c in ("Other (see role title)", "Postdoc / researcher", "") and research_leader(role_title):
+            return "Leadership / other"
+        return c
+
+    def _lead_author_check(self, cc: str, lst: list) -> bool:
+        """Is this a field where the last author leads the group? The median number of authors per paper among
+        the people whose papers were read with their author lists (lead_author.use: auto, always, never)."""
+        if self.lead_mode == "never":
+            return False
+        read = [p.mean_authors for p in lst if p.papers_with_authors >= 3]
+        med = _quantile(read, 0.5) if read else 0.0
+        self.country_stats.setdefault(cc, {})["median_authors_per_paper"] = round(med, 1)
+        if self.lead_mode == "always":
+            return True
+        return len(read) >= 10 and med >= self.lead["min_mean_authors"]
+
+    def _apply_lead_author(self, p: Professor) -> bool:
+        """An estimated rank becomes "Likely professor (est.)" for a frequent last author (lab fields)."""
+        n, k = p.papers_with_authors, p.last_author_papers
+        if p.rank_source == "ORCID role title" or n < self.lead["min_papers"] or k / n < self.lead["min_last_share"]:
+            return False
+        base, _sep, rest = (p.rank or "").partition(" | ")
+        senior = scoring.ESTIMATE_LABELS["senior"]
+        if base in (scoring.ESTIMATE_LABELS["junior"], scoring.ESTIMATE_LABELS["mid"],
+                    scoring.ESTIMATE_LABELS["early"]):
+            base = senior
+        p.rank = " | ".join(x for x in (base, rest, f"last author on {k} of {n} papers") if x)
+        return True
+
+    def _broad_share(self, cc: str, lst: list):
+        """Broad fields: full marks for field share at the country's 90th percentile when that is below
+        broad_field_share.below (lab sciences spread over many topics)."""
+        self._cc_score_cfg.pop(cc, None)
+        if self.broad_mode == "never":
+            return
+        need = max(1.0, self.targets.get("min_field_works") or 0)
+        shares = [p.field_share_weighted for p in lst if p.field_works >= need]
+        if len(shares) < self.broad["min_people"]:
+            return
+        p90 = _quantile(shares, 0.9)
+        st = self.country_stats.setdefault(cc, {})
+        st["field_share_p90"] = round(p90, 3)
+        full = self.score_cfg["field_share_full"]
+        if self.broad_mode == "always" or p90 < self.broad["below"]:
+            new = round(max(self.broad["floor"], min(full, p90)), 3)
+            if new < full:
+                self._cc_score_cfg[cc] = dict(self.score_cfg, field_share_full=new)
+                st["field_share_full"] = new
+                self.log(f"{countries.name(cc)}: the field is spread over many topics (90% of the candidates have less "
+                         f"than {100 * p90:.0f}% of their topics in it), so field share earns full marks from "
+                         f"{100 * new:.0f}% instead of {100 * full:.0f}% (broad_field_share)")
 
     def _w(self, aid: str, msg: str):
         if aid in self.watch:
@@ -819,6 +940,20 @@ class Finder:
         return groups
 
     def _apply_papers(self, p: Professor, works: list[dict]):
+        n = last = sizes = 0
+        for w in works:
+            aus = w.get("authorships")
+            if not aus:
+                continue
+            mine = [a for a in aus if short_id((a.get("author") or {}).get("id")) == p.openalex_id]
+            if not mine:
+                continue
+            n += 1
+            sizes += len(aus)
+            if len(aus) >= 2 and mine[0].get("author_position") == "last":
+                last += 1
+        if n:
+            p.papers_with_authors, p.last_author_papers, p.mean_authors = n, last, round(sizes / n, 1)
         fieldw = [w for w in works if short_id((w.get("primary_topic") or {}).get("id")) in self.topic_set]
         fw = len(fieldw)
         tids = [short_id((w.get("primary_topic") or {}).get("id")) for w in fieldw]
@@ -922,8 +1057,13 @@ class Finder:
             st = self.country_stats[cc]
             cap = st["cap"]
             final, excluded, dropped = [], 0, 0
+            self._broad_share(cc, lst)
+            lab = self._lead_author_check(cc, lst)
+            led = 0
             for p in lst:
                 p.rank, p.rank_source = seniority(p.role_title, p.h_index, p.first_year, p.works_count)
+                if lab and self._apply_lead_author(p):
+                    led += 1
                 if p.rank_source == "ORCID role title" and p.rank in self.excluded:
                     excluded += 1
                     self.below.append(self._below_row(p, f"ORCID states {p.rank} (exclude_ranks)"))
@@ -958,6 +1098,11 @@ class Finder:
                     (f"score below {self.min_score:g} and beyond the {self.more_max:,} more candidates"
                      if p.supervisor_score < self.min_score else
                      f"beyond the cap of {cap} and the {self.more_max:,} more candidates")))
+            if lab:
+                st["last_author_rank"] = led
+                self.log(f"{countries.name(cc)}: papers here have {st.get('median_authors_per_paper')} authors "
+                         f"(median), so the last author counts as the group's head: {led} estimated rank(s) "
+                         "use it (lead_author)")
             st.update(excluded=excluded, profile_only_after_papers=dropped, shown=len(final), more=len(more),
                       below_line=len(below) + excluded + st.get("below_unread", 0),
                       passed_final=st.get("passed", 0))

@@ -594,7 +594,39 @@ def test_bat_commands():
     print("8 OK: the commands of find_on_websites.bat (websites, worklist --next, worklist --read)")
 
 
+def test_institute_leaders():
+    """Research institutes and hospitals: a confirmed research leader counts like a professor (group leaders at
+    Fraunhofer, Helmholtz, Max Planck and Leibniz institutes rarely carry a professor title); universities still need
+    a professor title; international federations get no target."""
+    from professor_finder import coverage as cov
+    from professor_finder.finder import Professor
+    s = cov.settings({})
+    assert s["institute_leaders"] is True
+    lead = Professor(openalex_id="A1", name="Ina Leader", group="", country_code="DE", rank="Likely professor (est.)",
+                     rank_source="Estimated + ORCID", role_title="Head of Department Drug Discovery")
+    admin = Professor(openalex_id="A2", name="Ali Admin", group="", country_code="DE", rank="Leadership / other",
+                      rank_source="Estimated + ORCID", role_title="Head of Administration")
+    assert cov._confirmed_by_finder(lead, s, "research institute") and cov._confirmed_by_finder(lead, s, "hospital")
+    assert not cov._confirmed_by_finder(lead, s, "university"), "a university needs a professor"
+    assert not cov._confirmed_by_finder(admin, s, "research institute")
+    off = cov.settings({"coverage": {"institute_leaders": False}})
+    assert not cov._confirmed_by_finder(lead, off, "research institute")
+    spec = {"drug discovery"}
+    web = {"name": "Gil Group", "title_class": "Group leader or PI", "category": "Research institute",
+           "field_match": "own line", "field_terms": ["drug discovery"]}
+    assert cov.strict_why_not(web, spec) == ""
+    assert "not a professor title" in cov.strict_why_not({**web, "category": "University"}, spec)
+    assert "not a professor title" in cov.strict_why_not(web, spec, leaders=False)
+    place = cov.Place(key="k", name="International Pharmaceutical Federation", country="NL", category="research institute")
+    assert cov.left_out_why(place, s), "a federation gets no target"
+    place = cov.Place(key="k2", name="Fraunhofer Institute for Translational Medicine and Pharmacology", country="DE",
+                      category="research institute")
+    assert not cov.left_out_why(place, s)
+    print("institute leaders OK")
+
+
 if __name__ == "__main__":
+    test_institute_leaders()
     test_settings_and_names()
     test_merge_and_sheets()
     test_refresh_keeps_user_columns()
