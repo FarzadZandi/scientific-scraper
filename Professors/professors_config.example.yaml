@@ -236,6 +236,7 @@ web_complement:
   # Pages you paste in the worklist: own pages read per pasted page for people listed there without a title
   # (their title is in their page header).
   profile_pages: 60
+  reread_done: false            # true: read again institutions an earlier run for the same field already read
   # Pages per site branch (host + first folder) until that branch shows your field.
   branch_pages: 5
   # Above 0: read this many pages of institutions without field works, to find field terms on their site.

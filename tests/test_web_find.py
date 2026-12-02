@@ -424,8 +424,9 @@ def test_precision_rules():
     hits, _ = wf.extract_people(page, tum, mgmt, wf.people_regex("DE"))
     ok = {h.name for h in hits if h.field_ok}
     off = {h.name for h in hits if not h.field_ok}
-    assert {"Oliver Alexy", "Miriam Bird", "Joachim Henkel", "Melanie Richards"} <= ok, (ok, off)
+    assert {"Miriam Bird", "Joachim Henkel", "Melanie Richards"} <= ok, (ok, off)
     assert {"Christoph Ann", "Ali Sunyaev", "Chiara Manfletti", "Frank-Martin Belz"} <= off, (ok, off)
+    assert "Oliver Alexy" in off           # "Innovation and Organization Design": a broad word alone is not the field
     assert "Klaus Muster" not in ok | off and "Thomas F. Hofmann" not in ok | off      # honorary; a quotation
     # people only the page names, outside the field, are left out; the finder's own people stay (OpenAlex papers)
     runner = wf.Runner.__new__(wf.Runner)
@@ -682,14 +683,15 @@ def test_close_fixes():
     assert "data-mailto-token" in raw and "data-cfemail" in raw and "email-protection#" in raw
     s = wf.scrub(raw)
     assert "data-mailto" not in s and "cfemail" not in s and "email-protection#" not in s
-    # under "Leitung": the person's own title counts (Austrian degrees read); without one: Chair or head, medium
+    # under "Leitung": the person's own title counts (Austrian degrees read)
     page = wf.parse_page(LEITUNG, "https://www.aau.example/management/innovation-technologiemanagement/team/")
     hits, _ = wf.extract_people(page, inst("Universität Klagenbeispiel", "AT", "aau.example"), MGMT, wf.people_regex("AT"),
                                 pasted=True)
     got = {h.name: h for h in hits}
     assert set(got) == {"Rita Muster", "Hans Beispiel", "Lisa Probst"}, sorted(got)
     assert (got["Rita Muster"].title_class, got["Rita Muster"].title) == ("Professor", "Univ.-Prof. MMag. Dr.")
-    assert (got["Hans Beispiel"].title_class, got["Hans Beispiel"].confidence) == ("Chair or head", "medium")
+    assert got["Hans Beispiel"].title_class == wf.RM_CLASS and not got["Hans Beispiel"].field_ok   # a head without
+    # a professor title or a research group of their own: listed as a research manager, not kept (HQ, 2 Dec 02:00)
     assert got["Lisa Probst"].title_class == "Associate professor"
     # Groningen's directory: "Last, F., PhD" and the position on the next line; one person per block
     page = wf.parse_page(RUG_BLOCKS, "https://www.rug.nl/staff/departments/11310?lang=en")
@@ -780,6 +782,119 @@ def test_close_fixes():
           "character sets, e-mail links hidden in attributes, full names for initials, field match, pages without an answer")
 
 
+# ----------------------------------------------------------------------------------------- 10
+EVENT = """<html><head><title>Innovation in Health Sciences 2023</title></head><body><h1>Innovation in Health Sciences</h1>
+<h2>Day 2 – Friday, 3 November 2023</h2><p>08:30-09:00 Coffee</p>
+<p>09:00-10:30 Session III – Cardiology: Prof. Dr. Gemma Beispiel – Novel targets</p>
+<p>10:30-11:00 Coffee break</p><p>11:00-12:30 Session IV – Prof. Dr. Paul Probe – Entrepreneurship in health</p></body></html>"""
+HOURS = """<html><head><title>Team &amp; contact - Startup Center</title></head><body><h1>Team</h1>
+<p>Office hours: Mon 09:00-12:00, Tue 09:00-12:00, Wed 13:00-15:00</p>
+<p>Jun.-Prof. Dr. Theresa Muster, Entrepreneurship</p></body></html>"""
+FELLOWS = """<html><head><title>Staff - Policy and Entrepreneurship</title></head><body><h1>Staff</h1>
+<h2>Head of department</h2><p>Prof. Dr. Ralf Lehner, Entrepreneurship policy</p>
+<h2>Research Fellows</h2><p>Prof. Dr. Emma Gast</p><p>Dr. Sybille Hinz</p></body></html>"""
+DIRECTORY = "<html><head><title>Members of the research area</title></head><body><h1>Members of the research area</h1>" + \
+    "<h2>Entrepreneurship and innovation management</h2>" + "".join(
+        f"<p>Prof. Dr. Name{chr(65 + k)} Person{chr(65 + k)}</p>" for k in range(22)) + "</body></html>"
+
+
+def test_unseen_rules():
+    """HQ's check of the first run on institutions never tuned on (2 Dec, 120 institutions in DE, AT, CH, NL):
+    broad field words, heads of hubs and business units, press, event, governance and service pages, words that
+    are not names, one person at two institutes of one organisation, a department of another field."""
+    ft = wf.FieldTerms.build(["entrepreneurship", "family business", "innovation management", "Innovationsmanagement",
+                              "Unternehmertum"],
+                             ["strategy", "Strategie", "Innovation", "Digital Transformation", "Economic Development",
+                              "Sustainable Development", "Strategic Management"], ["strategy", "Strategie"])
+    yes = ["Institute for Digital Transformation and Strategy", "Chair of Technology and Innovation Management",
+           "Lehrstuhl für Innovationsmanagement", "Unternehmerisches Handeln", "Family-Business Research"]
+    no = ["Team Health Innovation", "Strategy & Transformation Management", "Health Innovation, Management of care",
+          "Economic Development and Sustainable Development", "Kooperationen mit Unternehmen",
+          "Kommission Forschung und Innovation", "Strategic Interactions"]
+    for t in yes + no:
+        assert ft.any_hit(t)[0] == (t in yes), t
+    # a head counts for a research unit only (a professor title, a research group, an institute of a university)
+    heads = [("Head, BIS Innovation Hub", "Research institute", False),
+             ("Head of Strategy / Deputy Head, Innovation Hub", "Research institute", False),
+             ("Stellvertretende Direktorin, zuständig für Forschung", "Research institute", False),
+             ("Leiterin Forschungsbereich Responsible Research and Innovation", "Research institute", False),
+             ("Leiter Team Mobility Transformation", "Research institute", False),
+             ("Leiter des Geschäftsfelds Industrieller Wandel", "Research institute", False),
+             ("Leiter der Abteilung Innovations- und Wissensökonomie", "Research institute", False),
+             ("Head of Digital Innovation School", "Research institute", False),
+             ("Director a.i.", "University", False),
+             ("Head of the Research Group Governance and Finance", "Research institute", True),
+             ("Head of institute", "University", True),
+             ("FH-Prof. DI Dr. Head of Research / Head of Institute for Digital Transformation", "University", True)]
+    for text, cat, ok in heads:
+        assert wf.head_counts(text, cat) == ok, text
+    # press, event, governance, member-list, service and contact pages are not read for people
+    kinds = [("https://www.iao.fraunhofer.de/de/presseservice/themen/arbeitswelten.html", "<title>Expertin</title>", "news"),
+             ("https://uni.example/en/organization-and-management/university-management/",
+              "<title>University management | Uni</title>", "governance"),
+             ("https://www.snf.example/de/seite/ueberuns/organisation/delegiertenversammlung",
+              "<title>Delegiertenversammlung</title>", "governance"),
+             ("https://www.uni.example/de/forschungsbereiche/modelling/mitglieder.html", "<title>Mitgliederverzeichnis</title>",
+              "member list"),
+             ("https://www.hok.example/service/unternehmen", "<title>Services für Unternehmen</title>", "service or contact"),
+             ("https://www.uni.example/kontakt/", "<title>Kontakt</title>", "service or contact"),
+             ("https://lbg.example/hsmeeting2023/", EVENT, "events"),
+             ("https://uni.example/en/research/startup-center/team-contact/", HOURS, "")]
+    for url, html, kind in kinds:
+        assert wf.page_kind(wf.parse_page(html if "<html" in html else f"<html><head>{html}</head><body><p>x</p></body></html>",
+                                          url)) == kind, (url, wf.page_kind(wf.parse_page(html, url)))
+    # not names; a nickname, a verb, a role word, the family name first
+    assert wf.find_names("Overzicht Onderzoek Onze kennis Ons team", wf.NAME_STOP) == []
+    assert [n for *_, n in wf.find_names("Ask Diederik P. de Boer", wf.NAME_STOP)] == ["Diederik P. de Boer"]
+    assert [n for *_, n in wf.find_names("Dr. Bernhard Truffer Gruppenleiter, Gruppe: ITD", wf.NAME_STOP)] == ["Bernhard Truffer"]
+    assert [n for *_, n in wf.find_names("Obenaus-Emler Robert", wf.NAME_STOP)] == ["Robert Obenaus-Emler"]
+    assert [n for *_, n in wf.find_names("Juniorprofessor Karam Jo, Ph.D.", wf.NAME_STOP)] == ["Karam Jo"]
+    assert wf.find_names("Cirus E-Mail", wf.NAME_STOP) == []
+    # research fellows (professors elsewhere) are not this institute's; a head without a professor title is listed
+    page = wf.parse_page(FELLOWS, "https://www.isi.example.de/staff.html")
+    i = inst("Institut Beispiel", "DE", "isi.example.de", category="Research institute")
+    hits, _ = wf.extract_people(page, i, ft, wf.people_regex("DE"))
+    assert {h.name for h in hits} == {"Ralf Lehner"}, hits
+    # a member list of a research area: a heading alone does not make 22 people the field's
+    hits, _ = wf.extract_people(wf.parse_page(DIRECTORY, "https://www.uni.example/members.html"), inst("Uni", "DE", "uni.example"),
+                                ft, wf.people_regex("DE"))
+    assert len(hits) == 22 and not any(h.field_ok for h in hits)
+    # one organisation, many institutes on one domain: a page counts only on the institute's own host
+    isi = wf.Inst(key="isi", name="Fraunhofer ISI", country="DE", category="Research institute", domains=["fraunhofer.de"],
+                  homepage="https://www.isi.fraunhofer.de/")
+    fit = wf.Inst(key="fit", name="Fraunhofer FIT", country="DE", category="Research institute", domains=["fraunhofer.de"])
+    insts = {"isi": isi, "fit": fit}
+
+    def person(name, inst_, url, cls="Professor"):
+        h = wf.Hit(name=name, title="Prof. Dr.", title_class=cls, confidence="high", unit="", url=url,
+                   institution_key=inst_.key, field_terms=[], how="before", field_how="own line")
+        return wf.Person(name=name, institution=inst_, hits=[h])
+    central = "https://www.fraunhofer.de/en/institutes/institutes-and-research-establishments-in-germany.html"
+    ps = [person("Gunnar Grün", isi, central), person("Gunnar Grün", fit, central),
+          person("Knut Blind", isi, "https://www.isi.fraunhofer.de/de/mitarbeiter.html"),
+          person("Rita Leiterin", isi, "https://www.isi.fraunhofer.de/de/team.html", wf.RM_CLASS)]
+    runner = wf.Runner.__new__(wf.Runner)
+    runner.log = lambda m: None
+    kept = runner._field_filter(runner._one_institution(ps, insts))
+    assert [p.name for p in kept] == ["Knut Blind"], kept
+    why = {(p.name, p.institution.key): getattr(p, "left_out_why", "") for p in runner.dropped}
+    assert why[("Rita Leiterin", "isi")] == wf.RM_CLASS and "another institution" in why[("Gunnar Grün", "fit")]
+    # the field goes into the JSON; an institution an earlier run for the same field read is not read again
+    cfg = {"topic_ids": ["T10058", "T11843"], "field_profile": {"keywords": ["entrepreneurship", "family business"]}}
+    sig = wf.field_signature(cfg)
+    assert sig["topic_ids"] == ["T10058", "T11843"] and sig["keywords"] == ["entrepreneurship", "family business"]
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "Web_complement_2026-12-02.json").write_text(json.dumps({"field": sig, "people": [], "institutions": [
+            {"key": "done", "read": True, "pages_read": 12, "retry_urls": [], "reason_code": "few"},
+            {"key": "timeout", "read": True, "pages_read": 3, "retry_urls": ["https://x.example/"], "reason_code": "noanswer"},
+            {"key": "notread", "read": False, "pages_read": 0}]}), encoding="utf-8")
+        assert set(wf.done_elsewhere(Path(tmp), sig, 7)) == {"done"}
+        assert wf.done_elsewhere(Path(tmp), wf.field_signature({"topic_ids": ["T1"]}), 7) == {}
+    print("10 OK: broad field words, heads of research units only, press, event, governance and service pages, "
+          "names, research fellows, a department of another field, one institute per page, the field in the JSON, "
+          "institutions read before")
+
+
 if __name__ == "__main__":
     test_text_rules()
     test_pages()
@@ -790,4 +905,5 @@ if __name__ == "__main__":
     test_precision_rules()
     test_pasted_and_saved_pages()
     test_close_fixes()
+    test_unseen_rules()
     print("web complement tests passed")

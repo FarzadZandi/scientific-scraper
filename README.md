@@ -301,6 +301,17 @@ professors" are not kept. A page that gives no answer (timeout, server error) is
 pages; if it still gives none, the institution goes back on the worklist as "No answer, try again", with its
 addresses already filled in.
 
+**What counts as your field, and who is kept** (checked on 120 institutions the tool was never tuned on). One of
+your keywords as a phrase ("innovation management") or its translation counts next to a person; broad words
+("innovation", "strategy", "management") count only when two different ones stand together, one of them from your
+own keywords. A head counts only for a research unit: with a professor title, as the leader of a research group,
+lab or chair, or as the head of an institute, department or centre of a university; deputies and heads of hubs,
+schools, teams, business units, research areas, services or commissions are listed as "Research manager (not kept)"
+on the sheet Left out. Press, event, newsletter, governance, member-list, service and contact pages are not read
+for people; research fellows and consortium partners are not the institution's own staff; a page of the parent
+organisation (fraunhofer.de) does not count for one of its institutes. An institution that an earlier run for the
+same field read to the end is not read again (`web_complement.reread_done: true` reads it again).
+
 **Field match and names.** For every person the workbook and the JSON say where your field shows: *own line*
 (their chair, group or the text next to the name), *unit* (the heading of their unit, or of the page you chose)
 or *page only* (a neighbouring field on a page you chose: kept, but rank them lower). When a page gives initials

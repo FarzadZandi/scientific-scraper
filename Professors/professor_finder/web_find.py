@@ -76,6 +76,7 @@ DEFAULTS = {
     "max_institutions": 0,            # in the whole run (0 = no limit)
     "pages_per_institution": 15,
     "profile_pages": 60,              # pasted pages: own pages read per pasted page for people listed without a title
+    "reread_done": False,             # read again the institutions an earlier run for the same field read to the end
     "sitemaps_per_institution": 3,
     "inactive_pages": 0,              # >0: read this many pages of institutions without field works
     "inactive_per_country": 20,       # ... for at most this many of them per country
@@ -546,7 +547,8 @@ GROUP_STATUS_RX = re.compile(r"alumn|\bformer|ehemalig|emerit|visiting|guest|\bg
                              r"advisory board|\bbeirat\b|board of trustees|kuratorium|scientific board|"
                              r"comitato scientifico|conseil scientifique|raad van advies|research seminars?\b|"
                              r"\b(?:guest|invited|keynote|seminar) speakers?\b|\bkeynote|gastvortr|students of\b|"
-                             r"former students")
+                             r"former students|\bfellows\b|non-?resident|consortium|partners?\b|collaborat|"
+                             r"kooperationspartner|projektpartner|externe")
 GROUP_ROLE_RX = re.compile(r"\bph\.?\s?d|doctoral|doktorand|promovend|dottorand|doctorant|doktorant|pre-?doc|"
                            r"praedoc|post-?doc|^researchers?$|^(?:our )?researchers?\b|research (?:staff|associates|"
                            r"assistants|fellows)|scientific staff|wissenschaftliche|mitarbeiter|mitarbeitende|"
@@ -694,19 +696,65 @@ def term_patterns(term: str) -> list[re.Pattern]:
         if len(tok) <= 4:
             pats.append(re.compile(r"(?<![^\W_])" + re.escape(tok) + r"(?![^\W_])"))
         else:
-            stem = tok if len(tok) <= 6 else tok[: max(7, min(len(tok) - 2, 10))]
+            stem = word_stem(tok)
             # a long stem also counts inside a compound ("Spätmittelalter", "laatmiddeleeuws", "Familienunternehmen")
             pats.append(re.compile((r"(?<![\d_])" if len(stem) >= 9 else r"(?<![^\W_])") + re.escape(stem)))
     return pats
+
+
+PHRASE_JOIN = (r"(?:[\s\-–/]+(?:de|di|del|della|dell|la|le|l|du|des|der|den|van|of|the|for|fur|da|do|dos|d)['’]?)*"
+               r"(?:[\s\-–/]+|(?<=['’]))")
+
+
+def term_stems(term: str) -> list[str]:
+    out = []
+    for tok in re.findall(r"[^\W\d_]+", fold(term)):
+        if tok in TERM_STOP or len(tok) < 3:
+            continue
+        out.append(word_stem(tok))
+    return out
+
+
+COMMON_STEMS = ("innovatio", "unternehme", "manageme", "entwicklu", "developme", "wirtschaf", "busines", "organisat",
+                "organizat", "forschun", "research", "technolog", "strategi")
+
+
+def word_stem(tok: str) -> str:
+    """The start of a word that its other forms share: 'innovati' (innovation, innovative), 'entreprene'
+    (entrepreneurship, entrepreneurial), 'mittelalte' (Mittelaltergeschichte, mittelalterliche). A compound that
+    would shrink to a common word keeps more of itself: 'unternehmer' (Unternehmertum, not Unternehmen),
+    'innovationsmanag' (Innovationsmanagement, not every word with 'Innovation')."""
+    n = len(tok)
+    if n <= 6:
+        return tok
+    short = tok[: max(7, min(n - 2, 10))]
+    if n >= 12 and any(short.startswith(c) or c.startswith(short) for c in COMMON_STEMS):
+        return tok[: n - 3] if n <= 14 else tok[: max(11, n - 5)]
+    return short
+
+
+def phrase_rx(term: str) -> re.Pattern | None:
+    """'innovation management' as a phrase: the words in this order, apart only by spaces, hyphens or a short
+    linking word ('gestion de l'innovation'); 'innovation' and 'management' far apart in a block do not count."""
+    stems = term_stems(term)
+    if len(stems) < 2:
+        return None
+    first = r"(?<![\d_])" if len(stems[0]) >= 9 else r"(?<![^\W_])"
+    return re.compile(first + PHRASE_JOIN.join(re.escape(s) + r"[^\W\d_]*" for s in stems))
 
 
 @dataclass
 class FieldTerms:
     strong: list = field(default_factory=list)    # [(label, [patterns])]
     weak: list = field(default_factory=list)
+    phrases: dict = field(default_factory=dict)   # main term of two or more words -> its phrase pattern
+    anchors: set | None = None                    # supporting terms from your own keywords ("strategy", "innovation")
 
     @classmethod
-    def build(cls, strong_terms, weak_terms) -> "FieldTerms":
+    def build(cls, strong_terms, weak_terms, broad_terms=None) -> "FieldTerms":
+        """broad_terms: your broad keywords and their translations. A supporting term counts as one of your own
+        words when it is one of them or shares a word with a main term ('Innovation' with 'innovation
+        management'); related keywords such as 'Economic Development' need one of those beside them."""
         ft, seen = cls(), set()
         for kind, terms in (("strong", strong_terms), ("weak", weak_terms)):
             for term in terms:
@@ -718,25 +766,66 @@ class FieldTerms:
                 if pats:
                     seen.add(key)
                     getattr(ft, kind).append((term, pats))
+                    if kind == "strong" and len(pats) >= 2:
+                        rx = phrase_rx(term)
+                        if rx is not None:
+                            ft.phrases[term] = rx
+        if broad_terms is not None:
+            main = {st for label, _ in ft.strong for st in term_stems(label)}
+            broad = {fold(clean(str(b))) for b in broad_terms}
+            ft.anchors = {label for label, _ in ft.weak if fold(label) in broad or any(
+                st[:6] == m[:6] for st in term_stems(label) for m in main)}
         return ft
 
     def hits(self, text: str) -> tuple[list[str], list[str]]:
         t = fold(text)
-        s = [label for label, pats in self.strong if all(p.search(t) for p in pats)]
+        s = [label for label, pats in self.strong
+             if (self.phrases[label].search(t) if label in self.phrases else all(p.search(t) for p in pats))]
         w = [label for label, pats in self.weak if all(p.search(t) for p in pats)]
         return s, w
 
+    def weak_groups(self, text: str, labels: list[str]) -> int:
+        """How many different supporting terms stand in the text: terms that hit the same words count once
+        ('strategy', 'Strategie' and 'Strategic Management' on "Strategy & Transformation Management" are one)."""
+        t = fold(text)
+        groups: list[set] = []
+        anchored: list[bool] = []
+        pats = dict(self.weak)
+        for label in labels:
+            words = set()
+            for p in pats.get(label, []):
+                for m in p.finditer(t):
+                    a = m.start()
+                    while a > 0 and t[a - 1].isalpha():
+                        a -= 1
+                    b = m.end()
+                    while b < len(t) and t[b].isalpha():
+                        b += 1
+                    words.add(t[a:b][:6])    # 'strategy' and 'strategic' are one word here
+            anchor = self.anchors is None or label in self.anchors
+            for k in [k for k, g in enumerate(groups) if g & words][::-1]:
+                words |= groups.pop(k)
+                anchor = anchor or anchored.pop(k)
+            groups.append(words)
+            anchored.append(anchor)
+        return len(groups) if any(anchored) else 0
+
     def relevant(self, text: str) -> tuple[bool, list[str]]:
         s, w = self.hits(text)
-        need_weak = 2 if self.strong else 1
-        return (bool(s) or len(w) >= need_weak), s + w
+        if s:
+            return True, s + w
+        need = 2 if self.strong else 1
+        return (bool(w) and self.weak_groups(text, w) >= need), s + w
 
     def any_hit(self, text: str) -> tuple[bool, list[str]]:
-        """One main or supporting term is enough (for the text next to one person)."""
+        """A main term (one of your keywords as a phrase, or its translation) is enough for the text next to one
+        person; broad supporting words ('innovation', 'strategy', 'management') count only two together."""
         if not text or not text.strip():
             return False, []
         s, w = self.hits(text)
-        return bool(s or w), s + w
+        if s:
+            return True, s + w
+        return (bool(w) and self.weak_groups(text, w) >= (2 if self.strong else 1)), s + w
 
     def nav_tokens(self) -> list[tuple[re.Pattern, int]]:
         """Single words of the main terms (and their translations), with a weight: 'Geschichte', 'storia',
@@ -784,6 +873,51 @@ def load_field_file(path) -> dict:
             "related_keywords": [r.get("term") for r in data.get("related_keywords") or [] if isinstance(r, dict)]}
 
 
+def field_signature(cfg: dict, opts: dict | None = None) -> dict:
+    """The field a run was made for, written into its JSON: the topic IDs and your keywords. The merge and the
+    next run of the website step compare fields by these, not by the finder's file."""
+    prof = cfg.get("field_profile") if isinstance(cfg.get("field_profile"), dict) else {}
+    if opts and opts.get("field_file"):
+        p = Path(str(opts["field_file"]))
+        if not p.is_absolute():
+            p = Path(cfg.get("output_dir") or HERE / "output") / p
+        prof = {**prof, **{k: v for k, v in load_field_file(p).items() if v}}
+    topics = cfg.get("topic_ids") or []
+    if isinstance(topics, dict):
+        topics = [t for v in topics.values() for t in (v if isinstance(v, (list, dict)) else [v])]
+    return {"topic_ids": sorted({str(t) for t in topics}), "keywords": [str(k) for k in prof.get("keywords") or []],
+            "broad_keywords": [str(k) for k in prof.get("broad_keywords") or []]}
+
+
+def same_field(a: dict, b: dict) -> bool:
+    if not a or not b:
+        return False
+    if a.get("topic_ids") and b.get("topic_ids"):
+        return set(a["topic_ids"]) == set(b["topic_ids"])
+    return {fold(k) for k in a.get("keywords") or []} == {fold(k) for k in b.get("keywords") or []} != set()
+
+
+def done_elsewhere(out_dir: Path, field: dict, days: float) -> dict[str, str]:
+    """Institutions that an earlier run of the website step for the same field read to the end (pages read, no
+    page left without an answer), with the file's name: they are not read again."""
+    done: dict[str, str] = {}
+    cutoff = time.time() - days * 86400 if days else 0
+    for path in sorted(Path(out_dir).glob("Web_complement_*.json")):
+        if path.name.startswith("~$") or path.stat().st_mtime < cutoff:
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or not same_field(data.get("field") or {}, field):
+            continue
+        for d in data.get("institutions") or []:
+            if isinstance(d, dict) and d.get("read") and d.get("pages_read") and not d.get("retry_urls") \
+                    and d.get("reason_code") not in ("notread", "noanswer"):
+                done[str(d.get("key"))] = path.name
+    return done
+
+
 def field_terms_from(cfg: dict, opts: dict, log=print) -> FieldTerms:
     prof = cfg.get("field_profile") if isinstance(cfg.get("field_profile"), dict) else {}
     if opts.get("field_file"):
@@ -817,7 +951,12 @@ def field_terms_from(cfg: dict, opts: dict, log=print) -> FieldTerms:
         weak += fit
     else:
         strong += fit          # no field profile: the fit terms are the field
-    return FieldTerms.build(strong, weak)
+    broad_terms = [kw for kw in prof.get("keywords") or [] if fold(kw) in broad]
+    for kw, labels in trans.items():
+        if fold(kw) in broad:
+            broad_terms += [part for names in (labels or {}).values()
+                            for n in (names if isinstance(names, list) else [names]) for part in str(n).split(";")]
+    return FieldTerms.build(strong, weak, broad_terms if strong else None)
 
 
 # ----------------------------------------------------------------------------------------- names
@@ -884,7 +1023,81 @@ def _is_cap(core: str) -> bool:
     return core[:1].isupper()
 
 
+NAME_LEAD_DROP = {"ask", "contact", "contacts", "meet", "email", "mail", "call", "visit", "follow", "about", "dear",
+                  "kontakt", "kontaktieren", "fragen", "frag", "vraag", "mailen", "bel", "juniorprofessor",
+                  "juniorprofessorin", "assistenzprofessor", "assistenzprofessorin", "professor", "professorin",
+                  "hoogleraar", "lector", "lektor", "dozent", "dozentin"}
+NAME_TRAIL_DROP = {"gruppenleiter", "gruppenleiterin", "leiter", "leiterin", "leitung", "professor", "professorin",
+                   "direktor", "direktorin", "director", "directeur", "head", "lector", "lektor", "hoogleraar",
+                   "dozent", "dozentin", "sprecher", "sprecherin", "chair", "emeritus", "teamleiter", "teamleiterin",
+                   "projektleiter", "projektleiterin", "koordinator", "koordinatorin", "coordinator"}
+NAME_NAV = {"overzicht", "onderzoek", "onze", "ons", "kennis", "nieuws", "contact", "home", "menu", "zoeken", "search",
+            "team", "over", "publicaties", "projecten", "onderwijs", "agenda", "welkom", "willkommen", "startseite",
+            "aktuelles", "forschung", "lehre", "research", "teaching", "news", "login", "sitemap", "impressum",
+            "datenschutz", "projekte", "kontakt", "suche", "studium", "veranstaltungen", "events", "unsere", "unser",
+            "our", "meer", "lees", "mehr", "more", "read", "e-mail", "email", "mail", "telefon", "phone", "tel", "fax",
+            "website", "homepage", "profil", "profile", "linkedin"}
+GIVEN_NAMES = set("""
+aaron adam adrian agnes alain albert alberto alexander alexandra alexis alfred alice alina alois amelie ana andrea
+andreas andrei andrej angela angelika anja anke ann anna anne annette anton antonia antonio armin arne arno astrid
+axel barbara bart bastian beate benedikt benjamin bernd bernhard berthold bettina birgit bjorn boris brigitte bruno
+carina carl carla carlo carlos carmen carola carolin caroline carsten caspar catherine charlotte christa christian
+christiane christina christine christoph christopher claudia claus clemens cornelia daniel daniela david denis
+denise dennis diana dieter dietmar dirk dominik doris dorothea eberhard edith eduard elena elfriede elias elisabeth
+elke ellen emil emma eric erich erik erika ernst esther eva evelyn ewald fabian felix ferdinand florian frank franz
+franziska frederik friedrich frieda fritz gabi gabriel gabriele georg gerald gerd gerda gerhard gernot gert gertrud
+gisela gottfried gregor gudrun gunter gunther hannah hannes hans harald hartmut heike heiko heinrich heinz helena
+helga helmut henning henrik herbert hermann holger horst hubert hugo ida ilse ines inga ingo ingrid irene iris isabel
+isabella jakob jan jana janine jens joachim jochen johann johanna johannes jonas jorg josef judith julia julian
+juliane jurgen jutta kai karin karl karla karsten katarina katharina kathrin katja katrin kerstin kevin kirsten klaus
+konrad konstantin kristina lars laura lea lena leon leonie lisa lothar lucas ludwig luis lukas manfred manuel manuela
+marc marcel marco marcus margit maria marie marina mario mark markus marlene martha martin martina mathias matthias
+max maximilian melanie michael michaela miriam monika nadine nicole niklas nils nina nora norbert olaf oliver otto
+patrick paul paula peter petra philipp rainer ralf ralph regina reinhard renate rene richard rita robert roland
+rolf roman rudolf rupert ruth sabine sandra sara sarah sascha sebastian silke silvia simon simone sofia sonja
+sophie stefan stefanie steffen stephan stephanie susanne sven swen tanja theresa thomas thorsten tim tobias tom
+torsten ulf ulrich ulrike ursula uta ute uwe valentin vanessa vera verena viktor volker walter werner wilhelm
+willem wim wolfgang yvonne
+""".split())
+
+
+def tidy_name(line: str, s: int, e: int, name: str) -> tuple[int, int, str] | None:
+    """'Ask Diederik P. de Boer' -> 'Diederik P. de Boer'; 'Bernhard Truffer Gruppenleiter' -> 'Bernhard Truffer';
+    'Obenaus-Emler Robert' -> 'Robert Obenaus-Emler'; 'Overzicht Onderzoek Onze' -> no name."""
+    toks = name.split()
+    while len(toks) > 2 and fold(toks[0]).strip(".:,") in NAME_LEAD_DROP:
+        k = line.find(toks[0], s, e)
+        if k >= 0:
+            s = k + len(toks[0])
+            while s < e and line[s] in " \t,:":
+                s += 1
+        toks = toks[1:]
+    while len(toks) > 2 and fold(toks[-1]).strip(".:,") in NAME_TRAIL_DROP:
+        k = line.rfind(toks[-1], s, e)
+        if k >= 0:
+            e = k
+            while e > s and line[e - 1] in " \t,:":
+                e -= 1
+        toks = toks[:-1]
+    if len(toks) >= 2 and fold(toks[0]).strip(".:,") in NAME_LEAD_DROP | NAME_TRAIL_DROP:
+        return None
+    if any(fold(t).strip(".:,") in NAME_NAV for t in toks):
+        return None
+    if len(toks) == 2 and fold(toks[-1]) in GIVEN_NAMES and fold(toks[0]).split("-")[0] not in GIVEN_NAMES:
+        toks = [toks[1], toks[0]]               # "Obenaus-Emler Robert": family name first
+    return s, e, " ".join(toks)
+
+
 def find_names(line: str, stop: set[str], stems: tuple = ()) -> list[tuple[int, int, str]]:
+    out = []
+    for s, e, n in _find_names(line, stop, stems):
+        t = tidy_name(line, s, e, n)
+        if t is not None:
+            out.append(t)
+    return out
+
+
+def _find_names(line: str, stop: set[str], stems: tuple = ()) -> list[tuple[int, int, str]]:
     """Person names in one line of text: (start, end, display name). Words in `stop`, or starting with one
     of `stems` (field terms), are never part of a name; neither is text in quotation marks."""
     out: list[tuple[int, int, str]] = []
@@ -1196,8 +1409,33 @@ def page_kind(page: Page) -> str:
         rx = words_rx(words)
         if rx.search(path) or rx.search(head):
             return label
+    for words, label in ((["presseservice", "pressservice", "newsroom", "medien", "media", "pressemeldungen",
+                           "press releases", "persberichten"], "news"),
+                         (["newsletter", "nieuwsbrief"], "newsletter"),
+                         (["university management", "universitatsleitung", "universitaetsleitung", "hochschulleitung",
+                           "rektorat", "rectorate", "rectoraat", "prasidium", "praesidium", "presidium", "senat",
+                           "senate", "hochschulrat", "universitatsrat", "universitaetsrat", "university council",
+                           "kuratorium", "delegiertenversammlung", "board of trustees", "supervisory board",
+                           "raad van toezicht", "college van bestuur", "governance", "stiftungsrat", "foundation board",
+                           "executive board", "gremien", "organisatie en governance"], "governance"),
+                         (["mitgliederverzeichnis", "member directory", "members directory", "ledenlijst",
+                           "mitgliederliste", "members list"], "member list"),
+                         (["fur unternehmen", "for companies", "for business", "voor bedrijven", "kooperationen mit unternehmen",
+                           "weiterbildung", "further education", "executive education", "academy", "akademie",
+                           "service", "services", "service abteilungen",
+                           "conference", "konferenz", "tagung", "kongress", "symposium"], "service or contact")):
+        rx = words_rx(words)
+        if rx.search(path) or rx.search(fold(page.title)):
+            return label
+    if re.search(r"/(?:kontakt|contact|contacts|ansprechpartner|ansprechpersonen)(?:\.\w+)?/?$", urlsplit(page.url).path.lower()):
+        return "service or contact"
     if re.search(r"/(?:19|20)\d{2}/\d{1,2}/", page.url) or page.article:
         return "news"
+    times = re.findall(r"\b\d{1,2}[:.]\d{2}\s*(?:-|–|to|bis)\s*\d{1,2}[:.]\d{2}\b",
+                       " ".join(b.text for b in page.blocks[:200]))
+    if len(times) >= 3 and re.search(r"\bprogram|\bagenda\b|\bsession|\bkeynote|\bpanel\b|\bday \d|\btag \d|"
+                                     r"\bcoffee|\bkaffeepause|\bvortrag|\btalk\b", fold(page.text[:20000])):
+        return "events"                         # a programme: "09:00-10:30 Session III"
     segs = {fold(x) for x in unquote(urlsplit(page.url).path).lower().split("/") if x}
     if segs & PROGRAMME_SEGMENTS or PROGRAMME_TITLE_RX.search(fold(page.title + " " + page.h1)):
         return "study programme"
@@ -1252,6 +1490,8 @@ group leader principal investigator team lab clinic klinik since seit visiting n
 staff people members persons personnel mitarbeiter mitarbeitende medewerkers personale persone docenti equipe
 membres pracownicy kadra email mail learn short biography instituts institutes instituut istituto instituto
 abteilung lehrstuhls zentrum zentrums center centre laboratory laboratoire labor gruppe arbeitsgruppe
+studies studien study coordinator koordinator koordinatorin coordination programme program programm degree course
+courses studiengang studiengangsleiter studiengangsleitung representative
 forschungsgruppe departments fakultat fakultaet fachbereich seminars unit units division section sezione afdeling
 vakgroep leerstoel katedra zaklad instytut ustav tanszek laitos
 """.split())
@@ -1277,6 +1517,43 @@ GROUP_LEAD_RX = re.compile(r"\bleitung\b|\bheads? of\b|\bdirectors?\b|\bdirectio
                            r"\bdirezione\b|\bdireccion\b|\bkierownictwo|\bvedeni\b|\bledning\b|\bjohto\b|\bbestuur\b|"
                            r"\bchair ?holders?|\blehrstuhlinhaber")
 GROUP_PI_RX = re.compile(r"principal investigators|group leaders|\bpis\b|gruppenleit|groepsleiders|chefs d'equipe")
+
+
+RM_CLASS = "Research manager (not kept)"
+DEPUTY_RX = re.compile(r"\bstellvertret|\bdeputy\b|\bvice\b|\bvize|\bacting\b|\ba\.\s?i\.|ad interim|\binterim\b|"
+                       r"kommissarisch|\bkomm\.")
+RES_GROUP_RX = re.compile(r"forschungsgruppe|research group|arbeitsgruppe|nachwuchsgruppe|research team|\bgroup\b|"
+                          r"gruppe\b|\blab\b|\blabs?\b|labor\b|laborator|lehrstuhl|\bchair\b|professur|onderzoeksgroep|"
+                          r"groupe de recherche|gruppo di ricerca|grupo de investigacion|\bequipe\b")
+RES_UNIT_RX = re.compile(r"\binstitut|\bdepartment|\bdepartement|\babteilung|\bfachbereich|\bfakultat|\bfaculty|"
+                         r"\bcent(?:re|er)\b|\bzentrum|\bsektion|\bsection|\bafdeling|\bvakgroep|\bdipartimento")
+NONRES_RX = re.compile(r"\bhub\b|school\b|schule\b|kommission|commission|committee|ausschuss|\bteam\b|geschaftsfeld|"
+                       r"business (?:unit|area|field)|\bservice|^(?:head|leiter\w*|director|direktor\w*)\W+(?:of\W+)?"
+                       r"(?:the\W+)?strateg|operations|communication|kommunikation|"
+                       r"marketing|personal|human resources|\bhr\b|finan|\boffice|\bburo|geschaftsstelle|sekretariat|"
+                       r"administration|verwaltung|programm|program|\bstudies|studiengang|degree|\btransfer|weiterbildung|"
+                       r"academy|akademie|forschungsbereich|research area|competence cent|kompetenzzentrum|\bit\b|"
+                       r"library|bibliothek|innovation (?:centre|center|office|hub)|patent|alliance|allianz|netzwerk|"
+                       r"network|\bboard\b|\brat\b|council|rektor|rector|dean|dekan|prasident|president|vorstand")
+
+
+def head_counts(title_text: str, category: str) -> bool:
+    """'Head of …' counts only for a research unit: kept with a professor title, as the leader of a research group,
+    lab or chair, or as the head of an institute, department or centre of a university. Deputies, acting heads,
+    heads of hubs, schools, teams, business units, research areas, services, strategy or commissions are research
+    managers (not kept)."""
+    t = fold(title_text)
+    if re.search(r"\bprof|\bpd\b|priv\.?\s?-?\s?doz|\bhabil", t):
+        return True
+    for part in re.split(r"[/;|\n]+|,\s+(?=head|leiter|director|direktor)", t):
+        part = part.strip(" ,.:-")
+        if not part or DEPUTY_RX.search(part):
+            continue                           # one role of several: "Head of Research / Head of Institute ..."
+        if RES_GROUP_RX.search(part):
+            return True                        # a research group, lab or chair of their own
+        if not NONRES_RX.search(part) and RES_UNIT_RX.search(part) and category == "University":
+            return True
+    return False
 
 
 def section_class(heading: str) -> str:
@@ -1364,7 +1641,8 @@ willkommen chair chairs lehrstuhl professur professorship professorships academi
 organigramma more mehr links quicklinks navigation main research themes topics areas area grid containing content
 contents elements element footer header sidebar breadcrumb search menu page section sections skip jump list pracovnici
 zamestnanci clenove lide munkatarsak henkilokunta henkilosto medarbetare personal ansatte medarbejdere medewerker
-pessoas equipa equipo miembros membri miembro integrantes
+pessoas equipa equipo miembros membri miembro integrantes contact contacts press presse media medien newsletter
+questions question looking what are you vragen fragen unternehmen companies mitgliederverzeichnis directory
 """.split())
 PHRASE_HEAD_RX = re.compile(r"\b(?:we|our|wir|unser\w*|uns|nous|notre|nos|wij|ons|onze|noi|nostr[aoie]|nuestr[ao]s?|"
                             r"nasz\w*)\b")
@@ -1631,18 +1909,31 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
                 pre = ""                        # "Dr." before "Assistant Professor" adds nothing
             title = clean(scrub((pre + " " + (written if written != pre else "")).strip()))
             title = title.strip(" ,;:|-–") or cls
+            if cls == "Chair or head" and not head_counts(seg + " " + pre + " " + written + " " + (
+                    section[2] if how == "section" and section else ""), category):
+                cls, conf, field_ok = RM_CLASS, "low", False     # listed as a research manager, not kept
             hits.append(Hit(name=name, title=title[:120], title_class=cls, confidence=conf, unit=clean(who_unit)[:120],
                             url=page.url, institution_key=inst.key, field_terms=flabels, how=how,
                             page_title=clean(page.title)[:120], external=external, field_ok=field_ok,
                             note=name_note, field_how=field_how))
+    if not pasted and not unit_terms and len(hits) >= 20:
+        own = sum(1 for h in hits if h.field_how == "own line")
+        if own < 0.15 * len(hits):
+            for h in hits:                  # a whole department of another field: a heading alone does not make
+                if h.field_how == "unit":   # its people the field's
+                    h.field_ok, h.field_how = False, "page only"
     # a person's own page (the heading is the person): only that person counts, and the page shows their field
     head = page.h1 or re.split(r"\s[-|–—]\s", page.title)[0]
     head_names = find_names(head, stop, stems) if head and len(head) <= 90 else []
     if len(head_names) == 1 and len(topic_words(PREFIX_RX.sub(" ", head.replace(head_names[0][2], " ")))) <= 1:
         me = head_names[0][2]
         hits = [h for h in hits if same_person(h.name, me)]
-        body = " ".join(b.text for b in blocks[:60])[:5000]
-        ok, labels = terms.any_hit(body)
+        top = next((k for k, b in enumerate(blocks) if b.level == 1), 0)
+        ok, labels = False, []                # the person's own introduction under the name, menus left out;
+        for b in blocks[top: top + 5]:        # broad words count only two in the same paragraph
+            if b.tag not in ("li", "a"):
+                o, lb = terms.any_hit(b.text)
+                ok, labels = ok or o, labels + [x for x in lb if x not in labels] if o else labels
         for h in hits:
             h.field_ok, h.field_terms = ok or pasted, labels[:6]
             h.field_how = "own line" if ok else "page only"
@@ -2825,6 +3116,7 @@ class Runner:
         self.cfg, self.log = cfg, log
         self.opts = settings(cfg)
         self.terms = field_terms_from(cfg, self.opts, log)
+        self.field = field_signature(cfg, self.opts)
         cache = Path(cfg["cache_dir"]) / "web_pages"
         self.client = WebClient(cache, self.opts["user_agent"], float(self.opts["delay_seconds"]),
                                 float(self.opts["page_cache_days"]), offline=offline, fetcher=fetcher, log=log)
@@ -2870,6 +3162,16 @@ class Runner:
         for inst in insts.values():
             self._set_known(inst, index)
         chosen = self._worklist(insts, only_institutions, ignore_targets)
+        if not self.opts.get("reread_done"):         # also for the app's list of institutions below target
+            done = done_elsewhere(Path(self.cfg.get("output_dir") or HERE / "output"), self.field,
+                                  float(self.opts.get("page_cache_days") or 7))
+            again = [i for i in chosen if i.key in done]
+            if again:
+                for i in again:
+                    i.notes.append(f"read by an earlier run for this field ({done[i.key]}); not read again")
+                chosen = [i for i in chosen if i.key not in done]
+                self.log(f"Not read again: {len(again)} institutions an earlier run for this field already read "
+                         f"(web_complement.reread_done: true reads them again)")
         if estimate_only:
             pages = len(chosen) * int(self.opts["pages_per_institution"])
             self.log(f"Estimate only: {len(chosen)} institutions to read, up to {pages:,} pages "
@@ -2888,6 +3190,7 @@ class Runner:
         people = merge_hits(hits, insts)
         self._match(people, index)
         self._full_names(people)
+        people = self._one_institution(people, insts)
         people = self._field_filter(people)
         result = {"institutions": insts, "chosen": chosen, "people": people, "finder_path": fpath,
                   "countries": ccs, "minutes": (time.time() - t0) / 60}
@@ -2998,18 +3301,83 @@ class Runner:
                     p.name_on_page, p.name = p.name, clean(c)
                     break
 
+    def _one_institution(self, people: list[Person], insts: dict) -> list[Person]:
+        """Institutions that share a site (Fraunhofer institutes on fraunhofer.de, LBG institutes on lbg.ac.at):
+        a page counts as one institution's own staff page only on its own host. The same person named on one page
+        for two institutions stays at the one whose site it is, or at none."""
+        share: dict[str, int] = {}
+        for i in insts.values():
+            for d in set(i.domains):
+                share[d] = share.get(d, 0) + 1
+
+        def home_of(inst):
+            h = host_of(inst.homepage or "")
+            return h[4:] if h.startswith("www.") else h
+        specific: dict[str, set] = {}
+        for i in insts.values():
+            hh = home_of(i)
+            if hh and hh != reg_domain(hh):
+                specific.setdefault(reg_domain(hh), set()).add(hh)
+
+        def own_page(inst, url):
+            h = host_of(url)
+            d = reg_domain(h)
+            if share.get(d, 0) <= 1 or d not in set(inst.domains):
+                return True
+            match = sorted((s for s in specific.get(d, ()) if h == s or h.endswith("." + s)), key=len)
+            mine = home_of(inst)
+            if match:
+                return mine == match[-1]       # isi.fraunhofer.de belongs to Fraunhofer ISI
+            return mine == d                   # www.fraunhofer.de: only the parent organisation's own page
+        out, self.not_own = [], []
+        for p in people:
+            hits = [h for h in p.hits if own_page(p.institution, h.url)]
+            if not hits:
+                p.left_out_why = "named on a page of another institution of the same organisation"
+                self.not_own.append(p)
+                continue
+            p.hits = hits
+            out.append(p)
+        by_page: dict[tuple, list[Person]] = {}
+        for p in out:
+            for url in {h.url for h in p.hits}:
+                by_page.setdefault((name_key(p.name), url), []).append(p)
+        drop = set()
+        for (_, url), lst in by_page.items():
+            insts_here = {id(p.institution) for p in lst}
+            if len(insts_here) < 2:
+                continue
+            mine = [p for p in lst if reg_domain(host_of(url)) in set(p.institution.domains)]
+            keep = mine[0] if len({id(p.institution) for p in mine}) == 1 else None
+            for p in lst:
+                if p is not keep and all(h.url == url for h in p.hits):
+                    drop.add(id(p))
+        for p in out:
+            if id(p) in drop:
+                p.left_out_why = "named on one page for two institutions"
+                self.not_own.append(p)
+        return [p for p in out if id(p) not in drop]
+
     def _field_filter(self, people: list[Person], pasted: bool = False) -> list[Person]:
         """A person is kept when the field shows next to them on a page (their own line, block or unit), or
         when the finder holds them at this institution (their OpenAlex papers are in the field). On pages you
         pasted or saved, people below the finder's line count as held too."""
-        kept, dropped = [], []
+        kept, dropped = [], list(getattr(self, "not_own", []) or [])     # pages of another institution first
         for p in people:
+            real = [h for h in p.hits if h.title_class != RM_CLASS]
+            if not real:
+                p.left_out_why = RM_CLASS
+                dropped.append(p)
+                continue
+            p.hits = real
             held = p.finder_row is not None or (pasted and p.reason.startswith("below the finder's line"))
             if any(h.field_ok for h in p.hits) or held:
                 kept.append(p)
             else:
+                p.left_out_why = "other field: their own line or unit does not show it"
                 dropped.append(p)
         self.dropped = dropped
+        self.not_own = []
         if dropped:
             self.log(f"Left out {len(dropped)} people whose own line or unit does not show the field "
                      f"(e.g. {', '.join(p.name for p in dropped[:4])})")
@@ -3609,10 +3977,11 @@ def write_outputs(result: dict, runner: Runner, out_dir: Path, tag: str = "", su
     ws.column_dimensions[key_col].hidden = True
     ws.auto_filter.ref = ws.dimensions
     ws = sheet("Left out (other field)", ["Country", "Institution", "Name", "Title as written", "Their own line or unit",
-                                          "Page"], [8, 34, 26, 36, 50, 60])
+                                          "Page", "Why left out"], [8, 34, 26, 36, 50, 60, 40])
     for p in getattr(runner, "dropped", []) or []:
         b = p.best
-        add(ws, [p.institution.country, p.institution.name, p.name, b.title, b.unit, b.url])
+        add(ws, [p.institution.country, p.institution.name, p.name, b.title, b.unit, b.url,
+                 getattr(p, "left_out_why", "") or "other field"])
     ws.auto_filter.ref = ws.dimensions
     ws = sheet("No field activity", ["Country", "Institution", "Category", "Website", "Why"], [8, 50, 16, 34, 60])
     for inst in sorted(insts.values(), key=lambda i: (i.country, i.name)):
@@ -3655,8 +4024,13 @@ def write_outputs(result: dict, runner: Runner, out_dir: Path, tag: str = "", su
         "title on them is kept unless their own line names another topic (then they are on 'Left out (other field)'). "
         "For people listed without a title, their own pages linked from yours are read (at most "
         f"{opts.get('profile_pages', 60)} per page), and the next pages of a list split into pages.",
-        "Left out (other field): people with a title whose own line names another topic; add them yourself if they "
-        "fit.",
+        "Left out (other field): people with a title whose own line names another topic; heads of hubs, teams, "
+        "business units, services or commissions, deputies and heads without a professor title or research group "
+        "of their own ('Research manager (not kept)'); people named on a page of another institute of the same "
+        "organisation. Add them yourself if they fit.",
+        "Field words: one of your keywords as a phrase ('innovation management') or its translation counts; broad "
+        "words ('innovation', 'strategy') count only two different ones together, next to the person. Press, event, "
+        "newsletter, governance, member-list, service and contact pages are not read for people.",
         "Field match: 'own line' = your field's words next to the person or on their own page; 'unit' = in the heading "
         "of their unit or of the page you chose; 'page only' = neither (kept because you chose the page or the finder "
         "lists them; rank these lower). Name: the full name from the finder's lists or OpenAlex when the page gives "
@@ -3686,7 +4060,7 @@ def write_outputs(result: dict, runner: Runner, out_dir: Path, tag: str = "", su
                 c.fill = PatternFill("solid", fgColor="FFF2CC")
     book.move_sheet("Read me", offset=-(len(book.sheetnames) - 1))
     book.save(xlsx)
-    data = {"format": "web_complement/2", "fields": PERSON_FIELDS,
+    data = {"format": "web_complement/2", "fields": PERSON_FIELDS, "field": runner.field,
             "made": datetime.now().isoformat(timespec="seconds"), "tool": "professor_finder.web_find",
             "finder_output": str(result.get("finder_path") or ""), "countries": result.get("countries") or [],
             "settings": {k: v for k, v in opts.items() if k not in ("user_agent",)},
