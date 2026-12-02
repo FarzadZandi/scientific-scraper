@@ -1601,7 +1601,7 @@ def extract_people(page: Page, inst, terms: FieldTerms, people_rx: re.Pattern, e
                 rest = clean(PREFIX_RX.sub("", rest)).strip(" ,;:-/(")
                 if len(rest) >= 8:
                     own_unit = rest              # the person's own heading names their chair
-                    if names_a_unit(rest) and not find_names(rest, stop, stems):
+                    if names_a_unit(rest) and not any(e2 - s2 >= len(rest) - 3 for s2, e2, _ in find_names(rest, stop, stems)):
                         who_unit = rest
                         if b.level and not name_note:
                             unit = rest          # and the text under it belongs to the same chair

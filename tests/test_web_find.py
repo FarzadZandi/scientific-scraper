@@ -139,6 +139,9 @@ def test_pages():
                      "Felix Brahm", "Carla Meyer-Schlenkrich"})           # nobody from "Ehemalige / Emeriti"
     assert got["Thilo Albers"].title_class == "Junior professor" and got["Felix Brahm"].title_class == "Habilitated"
     assert "Mittelalter" in got["Wolfram Drews"].unit
+    assert got["Ulrike Ludwig"].unit == "Professur für die Geschichte der Frühen Neuzeit"     # her own heading
+    assert got["Wolfgang Eric Wagner"].field_how == "own line"           # "Spätmittelalter": a compound counts
+    assert got["Olaf Blaschke"].field_how == "page only"
 
     got, _, _ = people("web_zaklad_uw_pl.html", "https://historia.uw.edu.pl/department/historii-sredniowiecznej/", "PL",
                        MEDIEVAL, "University of Warsaw", "uw.edu.pl")
