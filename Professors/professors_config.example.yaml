@@ -192,7 +192,8 @@ institution_search:
   # Categories that get a rank and are searched: university, research institute, hospital. The others get no
   # coverage target: funder, government body, central bank or regulator, international organisation, other.
   rank_categories: [university, research institute, hospital]
-  # Extra words for the category rules, added to the built-in ones (lower case, accents removed), for example
+  # Extra words for the category rules, added to the built-in ones (lower case, accents removed). Always on:
+  # research institute: "social innovation", "climate forum" (ZSI Vienna, Global Climate Forum). Example:
   # category_words: {"central bank or regulator": ["kommunalbank"], "research institute": ["denkfabrik"]}
   # Keys: research institute, funder, foundation, government body, central bank or regulator,
   # international organisation, international research body.

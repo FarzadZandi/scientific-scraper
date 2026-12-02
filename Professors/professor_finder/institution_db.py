@@ -648,8 +648,21 @@ def settings(cfg: dict) -> dict:
             "add_missing": bool(opts.get("add_missing_from_lists", False)),
             "max_share": float(opts.get("max_share_of_daily_allowance", 0.4)),
             "official_counts": opts.get("official_counts") or OFFICIAL_COUNTS,
-            "category_words": {str(k).strip().lower(): [str(w) for w in (v or [])]
-                               for k, v in (opts.get("category_words") or {}).items()}}
+            "category_words": merge_words(DEFAULT_CATEGORY_WORDS, opts.get("category_words") or {})}
+
+
+# Extra category words that are always on; the setting category_words adds to them (HQ, 2 Dec 2026: ZSI Vienna and
+# the Global Climate Forum are research institutes although ROR shows no research word, network or university link).
+DEFAULT_CATEGORY_WORDS = {"research institute": ["social innovation", "climate forum"]}
+
+
+def merge_words(base: dict, extra: dict) -> dict:
+    out = {k: list(v) for k, v in base.items()}
+    for k, v in extra.items():
+        key = str(k).strip().lower()
+        out.setdefault(key, [])
+        out[key] += [str(w) for w in (v or []) if str(w) not in out[key]]
+    return out
 
 
 def parse_list_arg(text: str) -> dict:

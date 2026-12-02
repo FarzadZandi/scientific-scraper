@@ -353,6 +353,13 @@ def test_category_rules():
     assert cat("Ministry of Defence", ["government"]) == "government body"
     assert cat("Seminar for Statistics", ["facility"], linked_uni=True) == "research institute"
     assert cat("Union Bank of Switzerland", ["funder", "other"]) == "other"        # kept for its papers only
+    # HQ's research names (built in, the setting adds to them): ZSI Vienna and the Global Climate Forum
+    opts = idb.settings({"institution_search": {"category_words": {"research institute": ["denkfabrik"]}}})
+    assert opts["category_words"]["research institute"] == ["social innovation", "climate forum", "denkfabrik"]
+    rxr = idb.rx(idb.RESEARCH_WORDS + opts["category_words"]["research institute"])
+    for name in ("Centre for Social Innovation", "Global Climate Forum", "Denkfabrik Berlin"):
+        assert cat(name, ["nonprofit"], research_name=bool(rxr.search(idb.fold(name)))) == "research institute"
+    assert cat("CPB Netherlands Bureau for Economic Policy Analysis", ["government"]) == "government body"
     assert cat("Leibniz Association", ["funder", "government"], umbrella="funder") == "funder"
     assert cat("Universität Mannheim", ["education"], cat0="university") == "university"
     assert idb.doctorate_of("NL", "hogeschool utrecht", True, "") == "with a partner university"
