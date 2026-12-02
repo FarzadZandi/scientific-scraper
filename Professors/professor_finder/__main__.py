@@ -13,7 +13,7 @@ from pathlib import Path
 import requests
 
 from . import config as config_mod
-from . import coverage, excel
+from . import countries, coverage, excel
 from .finder import Finder, to_dicts
 from .http import Http
 from .openalex import OpenAlex
@@ -91,6 +91,8 @@ def cmd_run(cfg, args, log):
     xlsx = excel.write(merged.people if merged else people, cfg, out_dir / f"{name}.xlsx", finder.http.stats,
                        finder.notes, country_stats=finder.country_stats, estimate=finder.cost_estimate,
                        more=merged.more if merged else finder.more, coverage=merged)
+    if merged is not None:
+        coverage.save_worklist(merged, cfg, json_path, log)
     s = finder.http.stats
     log(f"Done: {len(people)} professors" + (f" and {len(finder.more)} more candidates" if finder.more else "")
         + (f"; {len(finder.below):,} more below the line ({name}_below_the_line.csv)" if finder.below else "")
@@ -112,6 +114,113 @@ def cmd_coverage(cfg, args, log):
         log(str(exc))
         return 1
     log(f"Done: {res['result'].text} -> {res['path']}")
+    return 0
+
+
+def cmd_worklist(cfg, args, log):
+    """The worklist of the newest professor list (Worklist_<date>.xlsx): say what it shows; --next shows the next
+    20 institutions of every country, --first the first 20; --read reads the pages pasted (and the files saved) in
+    it with the website step, then updates the workbook and the worklist."""
+    js = coverage.newest_finder_output(Path(cfg["output_dir"]))
+    if js is None:
+        log("No professor list yet (Professors_*.json in the output folder). Run Find professors first.")
+        return 1
+    path = Path(args.file) if getattr(args, "file", None) else coverage.worklist_path(js)
+    if not path.exists():
+        coverage.refresh(cfg, js, log=log)
+    if not path.exists():
+        log(f"No worklist yet: {path.name} was not written.")
+        return 1
+    if args.read:
+        from . import web_find
+        code = web_find.main(["--config", args.config, "--from-worklist", str(path)])
+        if code:
+            log("The website step stopped; output\\web_find_log.txt says why.")
+            return code
+        res = coverage.refresh(cfg, js, log=log)
+        log(f"Done: {res['result'].text} -> {res['path']}")
+        return 0
+    size = coverage.settings(cfg)["worklist_size"]
+    try:
+        if args.next or args.first:
+            coverage.page_worklist(path, 0 if args.first else 1, size)
+    except ValueError as exc:            # open in Excel
+        log(str(exc))
+        return 1
+    view = coverage.worklist_view(path)
+    log(f"Worklist {path.name}: {view['shown']} of {view['total']} institutions below target shown")
+    for cc, (a, b, n) in sorted(view["counters"].items()):
+        log(f"  {countries.name(cc)}: {a}-{b} of {n}" if a else f"  {countries.name(cc)}: none below target")
+    log(f"Done: worklist -> {path}")
+    return 0
+
+
+def cmd_websites(cfg, args, log):
+    """The website step for the institutions active in your field and below target (the coverage sheets' list,
+    the kinds in coverage.search_categories, at most web_complement.institutions_per_country universities and
+    institutes_per_country institutes per country, the most active first), then the workbook and the worklist
+    updated. find_on_websites.bat, choice 1."""
+    from collections import Counter
+    from . import web_find
+    out_dir = Path(cfg["output_dir"])
+    js = coverage.newest_finder_output(out_dir)
+    if js is None:
+        log("No professor list yet (Professors_*.json in the output folder). Run Find professors first.")
+        return 1
+    data = coverage.load_finder_output(js)
+    rcfg = coverage.run_config(cfg, data["info"])
+    res = coverage.build(rcfg, data["people"], data["more"], data["below"], data["info"], out_dir, js, log)
+    s = res.settings
+    web = cfg.get("web_complement") if isinstance(cfg.get("web_complement"), dict) else {}
+    caps = {True: int(web.get("institutions_per_country", 40) or 0), False: int(web.get("institutes_per_country", 40) or 0)}
+    ids, per = [], Counter()
+    for place in res.rows:
+        if place.category not in s["search_categories"] or coverage.status_of(place, s) == "reached":
+            continue
+        uni = place.category == "university"
+        if caps[uni] and per[(place.country, uni)] >= caps[uni]:
+            continue
+        per[(place.country, uni)] += 1
+        ids.append(place.ident)
+    if not ids:
+        log("Every institution active in your field reached its target: no website to read.")
+        return 0
+    log(f"Website step for {len(ids)} institutions below target ({', '.join(s['search_categories'])})")
+    code = web_find.main(["--config", args.config, "--institutions", "; ".join(ids)])
+    if code:
+        log("The website step stopped; output\\web_find_log.txt says why. Pages already read are kept.")
+        return code
+    done = coverage.refresh(cfg, js, log=log)
+    log(f"Done: {done['result'].text} -> {done['path']}")
+    return 0
+
+
+def cmd_core_works(cfg, args, log):
+    """Count, per institution, the works in the field's core topics (institution database), for the coverage
+    sheets: an institution is active in the field by its core-topic works. Skipped when every topic is core."""
+    from . import institution_db as idb
+    core = coverage.core_topics(cfg)
+    if not core or set(core) == set(cfg["topic_ids"]):
+        log("Every topic of the field is a core topic: the field works of the institution list are used as they are.")
+        return 0
+    path = idb.db_path(cfg)
+    if not path.exists():
+        log("No institution database yet: build the institution list first.")
+        return 1
+    opts = idb.settings(cfg)
+    countries = idb.codes(args.countries) or opts["countries"]
+    conn = idb.connect(path)
+    http = Http(cfg["cache_dir"], idb.user_agent(cfg), cache_days=float(cfg.get("cache_days", 30)),
+                offline=bool(args.offline), log=log)
+    guard = idb.Guard(http, opts["max_share"])
+    try:
+        res = idb.field_activity(conn, cfg, http, countries, core, log, opts["max_pages"], False, guard)
+    finally:
+        conn.close()
+    cost = float(http.stats.get("openalex_cost_usd", 0) or 0)
+    log(f"Core-topic works: {len(core)} core topics in {res['countries']} countries. OpenAlex: {http.stats['requests']} "
+        f"requests, cost ${cost:.4f} = {cost / 1.0:.1%} of the free daily allowance"
+        + (f". Stopped at {res['stopped']}: run it again tomorrow." if res.get("stopped") else "."))
     return 0
 
 
@@ -178,7 +287,8 @@ def cmd_get_key(cfg, args, log):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="professor_finder", description=__doc__)
-    ap.add_argument("command", nargs="?", default="run", choices=["run", "topics", "check", "get-key", "coverage"])
+    ap.add_argument("command", nargs="?", default="run", choices=["run", "topics", "check", "get-key", "coverage",
+                                                                    "core-works", "worklist", "websites"])
     ap.add_argument("--config", default=str(HERE / "professors_config.yaml"))
     ap.add_argument("--countries", help="comma-separated ISO codes, e.g. DE,AT,CH (default: all in config)")
     ap.add_argument("--quick", action="store_true", help="test up to three configured countries with a small limit")
@@ -188,6 +298,11 @@ def main(argv=None):
     ap.add_argument("--estimate-only", action="store_true", help="log the run's estimated OpenAlex cost and stop")
     ap.add_argument("--finder-output", help="coverage: the Professors_*.json to rebuild (default: the newest)")
     ap.add_argument("--no-web", action="store_true", help="coverage: leave the website results out")
+    ap.add_argument("--next", action="store_true", help="worklist: show the next 20 institutions of every country")
+    ap.add_argument("--first", action="store_true", help="worklist: show the first 20 institutions again")
+    ap.add_argument("--read", action="store_true", help="worklist: read the pages pasted (or saved) in it, then "
+                                                        "update the workbook")
+    ap.add_argument("--file", help="worklist: the worklist file (default: the one of the newest professor list)")
     ap.add_argument("--email", help="for get-key")
     ap.add_argument("--query", help="search OpenAlex topics in any discipline")
     ap.add_argument("--prompt", action="store_true", help="prompt for an OpenAlex topic search")
@@ -198,7 +313,8 @@ def main(argv=None):
     if cfg.get("cache_note"):
         log(cfg["cache_note"])
     handler = {"run": cmd_run, "topics": cmd_topics, "check": cmd_check, "get-key": cmd_get_key,
-               "coverage": cmd_coverage}[args.command]
+               "coverage": cmd_coverage, "core-works": cmd_core_works, "worklist": cmd_worklist,
+               "websites": cmd_websites}[args.command]
     try:
         return handler(cfg, args, log)
     except KeyboardInterrupt:

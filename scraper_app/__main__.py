@@ -15,7 +15,7 @@ import yaml
 from . import field
 from .workspace import (Workspace, config, coverage_text, daily_allowance, estimate_text, explicit_countries,
                         flattened_terms, has_automatic_countries, own_keywords, percent, results_summary, results_text,
-                        terms, translation_record, usage_text)
+                        terms, translation_record, usage_text, worklist_text)
 from professor_finder import countries
 
 
@@ -201,6 +201,8 @@ class App:
         chosen = self.workspace.search_categories()
         self.category_vars = {c: tk.BooleanVar(value=c in chosen) for c in CATEGORY_LABELS}
         self.coverage_var = tk.StringVar(value="")
+        self.worklist_var = tk.StringVar(value="Your worklist appears here after Find professors (20 institutions per "
+                                                 "country at a time).")
         self.saved_supported = self.workspace.saved_pages_supported()
         self.auto_terms = ""
         self.prefill_positions(view["field_keywords"])
@@ -436,7 +438,8 @@ class App:
         label(box, "OpenAlex misses some people: new hires, and PIs at institutes and hospitals who publish little in "
                    "your topics. This step checks every university (target: 2 confirmed professors) and every research "
                    "institute or hospital (target: 1 PI) that is active in your field, reads the websites of those "
-                   "below target, and gives you a worklist for the rest. It never uses a search engine.",
+                   "below target, and gives you a worklist for the rest, 20 per country at a time, the most active "
+                   "first. It never uses a search engine.",
               size=10, color=MUTED, wraplength=WRAP).pack(anchor="w", pady=(2, 6))
         row = tk.Frame(box, bg=WHITE)
         row.pack(fill="x")
@@ -455,10 +458,23 @@ class App:
         if self.saved_supported:
             self.action(second, "Read pages I saved", self.read_saved).pack(side="left", padx=(8, 0))
         label(box, "", size=10, textvariable=self.coverage_var, wraplength=WRAP).pack(anchor="w", pady=(8, 0))
+        label(box, "", size=10, textvariable=self.worklist_var, wraplength=WRAP).pack(anchor="w", pady=(4, 2))
+        frame, self.worklist_tree = table(box, [("country", "Country", 100), ("institution", "Institution", 310),
+                                                ("category", "Category", 150), ("works", "Core works", 100),
+                                                ("found", "Found / target", 125), ("pasted", "Pasted", 80)], 6)
+        for name in ("works", "found"):
+            self.worklist_tree.column(name, anchor="e")
+        frame.pack(fill="x")
+        third = tk.Frame(box, bg=WHITE)
+        third.pack(fill="x", pady=(6, 0))
+        button(third, "Next 20", lambda: self.page_worklist(1)).pack(side="left")
+        button(third, "Back to the first 20", lambda: self.page_worklist(0)).pack(side="left", padx=(8, 0))
         label(box, "Your worklist lists the institutions still below target, each with search links to open in your own "
                    "browser. Paste the address of the right people page in the yellow column"
                    + (" (or save the page with Ctrl+S)" if self.saved_supported else "")
-                   + ", save the file, then choose Read the pages I pasted. Do everything runs, in this order: Build my "
+                   + ", save the file, then choose Read the pages I pasted. When you are done with these 20 (or cannot "
+                   "find them), Next 20 shows the next ones; what you typed stays. Do everything runs, in this order: "
+                   "Build my "
                    "field, Find professors, Build institution list, Search institution websites, then opens your "
                    "worklist. Each step can be run again on its own; a step that stops at the daily allowance keeps "
                    "what it found.", size=9, color=MUTED, wraplength=WRAP).pack(anchor="w", pady=(4, 0))
@@ -728,6 +744,7 @@ class App:
 
         def work():
             self.messages.put(("summary", results_summary(path)))
+            self.messages.put(("worklist", self.safe_worklist()))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1066,6 +1083,7 @@ class App:
             self.show_results(update["summary"])
         text = coverage_text((update.get("summary") or {}).get("coverage"))
         self.status.set(message + (f" {text}" if text else ""))
+        self.show_worklist(self.safe_worklist())
 
     def countries_ready(self):
         if self.picked_countries or self.auto_countries:
@@ -1115,12 +1133,43 @@ class App:
     def open_worklist(self):
         path = self.workspace.open_worklist()
         if path is None:
-            messagebox.showinfo("No worklist yet", "Choose Search institution websites first: it writes your worklist.",
+            messagebox.showinfo("No worklist yet", "Choose Find professors first: it writes your worklist.",
                                 parent=self.root)
             return
         self.open_path(path)
         self.status.set(f"Worklist open ({path.name}): paste the people pages in the yellow column, save the file, "
                         "then choose Read the pages I pasted.")
+
+    def safe_worklist(self):
+        try:
+            return self.workspace.worklist_view()
+        except Exception:                          # an unreadable worklist never stops the window
+            return None
+
+    def show_worklist(self, view):
+        tree = self.worklist_tree
+        tree.delete(*tree.get_children(""))
+        self.worklist_var.set(worklist_text(view) if view else
+                              "Your worklist appears here after Find professors (20 institutions per country at a time).")
+        for r in (view or {}).get("rows") or []:
+            pasted = "yes" if r.get("Paste the right page address here") or r.get("Saved page file (Ctrl+S)") else ""
+            tree.insert("", "end", values=(countries.name(str(r.get("Country") or "")), r.get("Institution") or "",
+                                           r.get("Category") or "", r.get("Core-topic works") or 0,
+                                           f"{r.get('Found so far') or 0} / {r.get('Target') or ''}", pasted))
+
+    def page_worklist(self, step):
+        if self.busy:
+            return
+        try:
+            view = self.workspace.next_worklist(step)
+        except ValueError as exc:
+            messagebox.showinfo("Worklist", str(exc), parent=self.root)
+            return
+        except OSError:
+            messagebox.showinfo("Worklist", "Close the worklist in Excel first, then try again.", parent=self.root)
+            return
+        self.show_worklist(view)
+        self.status.set(worklist_text(view) + " Open my worklist shows them with their search links.")
 
     def read_worklist(self):
         if self.busy:
@@ -1188,6 +1237,7 @@ class App:
             self.usage = result["usage"]
             self.usage_var.set(usage_text(self.usage))
         text = coverage_text((update.get("summary") or {}).get("coverage"))
+        self.show_worklist(self.safe_worklist())
         worklist = result.get("worklist")
         if worklist:
             self.open_path(worklist)
@@ -1237,6 +1287,9 @@ class App:
                 continue
             if kind == "summary":
                 self.show_results(value)
+                continue
+            if kind == "worklist":
+                self.show_worklist(value)
                 continue
             if kind == "status":
                 if self.busy:

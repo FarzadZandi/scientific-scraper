@@ -132,15 +132,31 @@ cache_days: 30
 # The targets (2 professors per university, 1 PI per institute or hospital) and what counts as confirmed are
 # the website step's settings under web_complement below.
 coverage:
-  # An institution is active in your field with at least this many papers in your topics there (institution
-  # database), or with someone there on the main list, or with a confirmed professor or PI found there.
-  min_field_works: 3
+  # Active in your field (the institution gets a target): at least active_min_works works in your core topics
+  # there (institution database, counted by "Build institution list"), or active_share_of_country of all the
+  # country's core-topic works when that is more (so a big country needs more), or at least active_min_people
+  # people there on the finder's lists (active_people_from: lists = main list and More candidates; floors =
+  # everyone who passed the finder's floors).
+  active_min_works: 10
+  active_share_of_country: 0.002
+  active_min_people: 3
+  active_people_from: lists
+  # Organisations whose names match these patterns (lower case, accents removed) are left out: banks, ministries,
+  # UN bodies, funders. Never applied to universities. The institution database's own columns (supervision
+  # likely, doctorate) are read too. Leave the line out to keep the built-in list.
+  # exclude_names: ['\bbank\b', 'ministr', 'research council']
   # Supervisor score points for a title confirmed on the institution's own website.
   web_title_bonus: 5
   # Merge the website step's results (Web_complement_*.json of the same field) into the workbook; results older
   # than web_results_days are left out (0 = any age).
   merge_web: true
   web_results_days: 180
+  # strict: a website person is merged only with a professor title and a specific term of your field on their
+  # own line or unit; everyone else goes to the sheet "Website - to check" (not counted toward targets), and
+  # nobody moves to the main list on a website result alone. all: every website person is merged.
+  web_merge: strict
+  # Institutions below target shown per country in your worklist at a time (most active first; Next 20).
+  worklist_size: 20
   # What "Search institution websites" in the app reads: university, research institute, hospital.
   search_categories: [university, research institute, hospital]
 

@@ -27,16 +27,18 @@ Two Windows tools for finding researchers and PhD positions in the field you cho
    should have at least 2 confirmed professors, every research institute or hospital at least 1 PI. Tick what to
    search (universities, research institutes, hospitals), then:
    - **Build institution list**: every university, institute and hospital of your countries, with its papers in
-     your topics. The app shows how much of the day's free allowance it used.
-   - **Search institution websites**: reads the websites of the institutions still below target (never a search
-     engine) and adds the professors and PIs it finds.
-   - **Open my worklist**: the institutions still below target, each with search links you open in your own
-     browser. Paste the address of the right people page in the yellow column (or save the page with Ctrl+S),
-     save the file, then choose **Read the pages I pasted** (or **Read pages I saved**).
-   After each of these the workbook is updated and the app shows "X of Y universities and X of Y institutes and
-   hospitals reached the target".
+     your topics and in your core topics. The app shows how much of the day's free allowance it used.
+   - **Search institution websites**: reads the websites of the institutions active in your field and still below
+     target (never a search engine) and adds the professors and PIs it finds.
+   - **Your worklist** (shown in the app): the 20 most active institutions below target per country, with a
+     counter ("Germany 1-20 of 54") and **Next 20** for the next ones. **Open my worklist** opens it in Excel,
+     each institution with search links you open in your own browser. Paste the address of the right people page
+     in the yellow column (or save the page with Ctrl+S), save the file, then choose **Read the pages I pasted**
+     (or **Read pages I saved**). What you typed stays when you show the next 20.
+   After each of these the workbook and the worklist are updated and the app shows "X of Y universities and X of Y
+   institutes and hospitals reached the target".
 8. **Do everything** runs it all in this order: Build my field (when your keywords changed), Find professors, Build
-   institution list, Search institution websites, then opens your worklist. Each step can be run again on its own.
+   institution list, Search institution websites, update the workbook, then opens your worklist. Each step can be run again on its own.
    A step that stops at the daily allowance keeps what it found; run it again the next day.
 9. In **PhD positions**, enter your field name and keywords (the app fills them from your field when they
    are empty), then choose **Find PhD positions**. The reviewed translations of your field keywords are
@@ -68,22 +70,35 @@ Output: `Professors\output\Professors_<date>.xlsx`. The sheet "Read me" explains
   per institution active in your field, with its category, network, city and website, its papers in your topics
   (from the institution database), the people on the main list and on "More candidates", how many of them are
   confirmed, the target (2 per university, 1 per institute or hospital), the status (reached, below target, nobody
-  found), the names, and the next step. Active means at least 3 papers in your topics there
-  (`coverage: min_field_works`), someone there on the main list, or a confirmed professor or PI found there.
-  Confirmed means a rank stated in ORCID (professor, associate or assistant professor) or a title on the
-  institution's own website. Most papers first, per country.
-- **Coverage**: per country, how many universities, institutes and hospitals are active in your field and how many
-  reached the target.
+  found), the names, and the next step. **Active in your field** means at least 10 works in your core topics
+  there in the period (`coverage: active_min_works`; in a big country more: `active_share_of_country`, 0.2% of
+  the country's core-topic works), or at least 3 people there on the finder's lists (`active_min_people`). Only
+  places that can supervise doctorates count: funders, government bodies, central banks and international
+  organisations get no target, nor do institutes the institution database marks "supervision likely: no", nor
+  names that are plainly banks, ministries, UN bodies or funders (`exclude_names`; they are listed at the end of
+  the Coverage sheet). Confirmed means a rank stated in ORCID (professor, associate or assistant professor) or a
+  professor title on the institution's own website. Most core-topic works first, per country.
+- **Coverage**: per country, how many universities, institutes and hospitals are active in your field, how many
+  reached the target, how many are below it, how many were left out, and the works needed to count as active.
 - **Website only**: professors and PIs found only on websites (not in OpenAlex), with the page they are on.
+- **Website - to check**: website people that are not merged yet (see below); they do not count toward targets.
 
-When the website step (`find_on_websites.bat` or the app) has run for the same field, its results are merged:
-people already listed get the title from their institution's page ("Title on the institution's website", with the
-page in "Website evidence") and 5 extra points (`coverage: web_title_bonus`); someone on "More candidates" whose new
-score reaches the main list moves up; people OpenAlex knows but the finder did not list are added with "Found by:
-website"; the others go to "Website only". All of them count toward the targets. Every website result of the same
+Next to the workbook, **Worklist_<date>.xlsx** lists the institutions below target: 20 per country at a time, the
+most active first, with search links and a yellow column for the page address. The app's **Next 20** (or
+`find_on_websites.bat`, choice 4) shows the next ones.
+
+When the website step (`find_on_websites.bat` or the app) has run for the same field, its results are merged.
+By default (`coverage: web_merge: strict`) only people with a professor title whose own line or unit names a
+specific term of your field (one of your keywords or its translation, not a broad word) are merged; everyone else
+goes to "Website - to check". Merged people already listed get the title from their institution's page ("Title on
+the institution's website", with the page in "Website evidence") and 5 extra points (`coverage: web_title_bonus`);
+people OpenAlex knows but the finder did not list are added to "More candidates" with "Found by: website"; the
+others go to "Website only". Nobody moves to the main list on a website result alone. With `web_merge: all` every
+website person is merged and someone whose new score reaches the main list moves up. Every website result of the same
 field is used, and for each institution the newest reading counts, so nothing is lost when a website run stops early.
 The finder's own `.json` list is never changed. To update a workbook after a website run without searching again,
-the app does it for you; on the command line: `python -m professor_finder coverage`. What you typed in "My status"
+the app does it for you, and so does every choice of `find_on_websites.bat`; on the command line:
+`python -m professor_finder coverage`. What you typed in "My status"
 and "Notes" stays. If the workbook is open in Excel, the update goes to a copy named `..._updated_<time>.xlsx`.
 
 How it works: the tool collects wide, then scores and ranks.

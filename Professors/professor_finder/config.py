@@ -37,7 +37,9 @@ DEFAULTS = {
     "min_supervisor_score": 50,         # the main list: at least this score, at most max_per_country rows
     "more_candidates": {"min_score": 35, "max_per_country": 1000},   # the next band, on its own sheet
     # coverage sheets and the website step merged into the workbook (coverage.py)
-    "coverage": {"min_field_works": 3, "web_title_bonus": 5, "merge_web": True, "web_results_days": 180,
+    "coverage": {"active_min_works": 10, "active_share_of_country": 0.002, "active_min_people": 3,
+                 "active_people_from": "lists", "web_title_bonus": 5, "merge_web": True, "web_merge": "strict",
+                 "web_results_days": 180, "worklist_size": 20,
                  "search_categories": ["university", "research institute", "hospital"]},
     "discovery": {"max_pages_per_batch": 0, "author_profiles": True, "author_profiles_min_works": 3,
                   "institution_lists": "auto", "institutions_per_country": 20, "lookup_min_field_works": 1},

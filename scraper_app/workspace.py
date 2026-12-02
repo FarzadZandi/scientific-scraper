@@ -20,7 +20,7 @@ for directory in ("Professors", "Positions websites"):
         sys.path.insert(0, str(ROOT / directory))
 
 from professor_finder import config  # noqa: E402
-from professor_finder import coverage  # noqa: E402
+from professor_finder import countries, coverage  # noqa: E402
 from professor_finder import field_expand as fe  # noqa: E402
 from professor_finder.http import BudgetExhausted, Http  # noqa: E402
 from professor_finder.linkedin import fold  # noqa: E402
@@ -312,6 +312,18 @@ def coverage_text(cover):
     uni, ri, ho = cover["university"], cover["research institute"], cover["hospital"]
     return (f"{uni[1]:,} of {uni[0]:,} universities and {ri[1] + ho[1]:,} of {ri[0] + ho[0]:,} institutes and "
             "hospitals reached the target.")
+
+
+def worklist_text(view):
+    """'20 of 54 institutions below target shown (Germany 1-20 of 32, Austria 1-14 of 14)'."""
+    if not view:
+        return ""
+    if not view.get("total"):
+        return "Your worklist is empty: every institution active in your field reached its target."
+    parts = [f"{countries.name(cc)} {a}-{b} of {n}" if a else f"{countries.name(cc)} none"
+             for cc, (a, b, n) in sorted(view["counters"].items(), key=lambda kv: countries.name(kv[0])) if n]
+    return (f"Your worklist: {view['shown']:,} of {view['total']:,} institutions below target shown"
+            + (f" ({', '.join(parts)})" if parts else "") + ".")
 
 
 def results_text(summary):
@@ -836,13 +848,23 @@ class Workspace:
             args += ["--countries", ",".join(chosen)]
         status, lines = self._python(args, log, keys=self._keys(config_file))
         text = "\n".join(lines)
-        cost = DB_COST_RX.search(text)
+        costs = [float(m.group(2)) / 100 for m in DB_COST_RX.finditer(text)]
         books = [DB_WORKBOOK_RX.search(line) for line in lines]
         books = [m.group(1).strip() for m in books if m]
         if status:
             raise ValueError("The institution list was not built. See the activity log, then run it again.")
-        return {"share": float(cost.group(2)) / 100 if cost else None, "workbook": Path(books[-1]) if books else None,
-                "stopped": "Stopped at" in text or "OpenAlex stopped" in text, "countries": chosen}
+        # the works in the field's core topics decide which institutions are active in it (coverage sheets)
+        core = ["professor_finder", "core-works", *self._args(config_file)]
+        if chosen:
+            core += ["--countries", ",".join(chosen)]
+        status2, lines2 = self._python(core, log, keys=self._keys(config_file))
+        text2 = "\n".join(lines2)
+        costs += [float(m.group(2)) / 100 for m in DB_COST_RX.finditer(text2)]
+        if status2:
+            log("Core-topic works were not counted; the coverage sheets use all field topics for now.")
+        return {"share": sum(costs) if costs else None, "workbook": Path(books[-1]) if books else None,
+                "stopped": any(w in t for t in (text, text2) for w in ("Stopped at", "OpenAlex stopped")),
+                "countries": chosen}
 
     def newest_professor_workbook(self, config_file=None):
         out = Path(self.finder_settings(config_file)["output_dir"])
@@ -894,25 +916,25 @@ class Workspace:
         if coverage.newest_finder_output(Path(cfg["output_dir"])) is None:
             raise ValueError("Find professors first: the website search completes the finder's list.")
         base = ["professor_finder.web_find", *self._args(config_file)]
-        runs = [base]
-        if set(cats) != set(coverage.CATEGORIES):
-            ids = self.below_target(cats, config_file)
-            if ids is None:
-                self.update_coverage(log, config_file)
-                ids = self.below_target(cats, config_file) or []
-            if not ids:
-                log("Every institution of the ticked kinds reached its target, or none is below it: nothing to read.")
-                return {"workbook": None, "runs": 0}
-            parts, part = [], []
-            for i in ids:
-                if part and len("; ".join(part + [i])) > MAX_ARGUMENT_CHARS:
-                    parts.append(part)
-                    part = []
-                part.append(i)
-            parts.append(part)
-            runs = [base + ["--institutions", "; ".join(p)] + (["--tag", f"part{n}"] if len(parts) > 1 else [])
-                    for n, p in enumerate(parts, 1)]
-            log(f"Website search for {len(ids)} institutions below target ({', '.join(cats)})")
+        # always the institutions active in the field and below target, from the coverage sheets (so the website
+        # step reads the same institutions the targets count)
+        ids = self.below_target(cats, config_file)
+        if ids is None:
+            self.update_coverage(log, config_file)
+            ids = self.below_target(cats, config_file) or []
+        if not ids:
+            log("Every institution of the ticked kinds reached its target, or none is below it: nothing to read.")
+            return {"workbook": None, "runs": 0}
+        parts, part = [], []
+        for i in ids:
+            if part and len("; ".join(part + [i])) > MAX_ARGUMENT_CHARS:
+                parts.append(part)
+                part = []
+            part.append(i)
+        parts.append(part)
+        runs = [base + ["--institutions", "; ".join(p)] + (["--tag", f"part{n}"] if len(parts) > 1 else [])
+                for n, p in enumerate(parts, 1)]
+        log(f"Website search for {len(ids)} institutions below target ({', '.join(cats)})")
         books = []
         for args in runs:
             status, lines = self._python(args, log, keys=self._keys(config_file))
@@ -933,9 +955,10 @@ class Workspace:
 
     def read_worklist(self, log, config_file=None):
         """Read the pages pasted (and the files saved) in the newest worklist (find_on_websites.bat, choice 2)."""
-        if self.worklist_path(config_file) is None:
-            raise ValueError("No worklist yet: choose Search institution websites first.")
-        return self._web_step(["--from-worklist"], log, config_file, "Reading the pasted pages")
+        path = self.worklist_path(config_file)
+        if path is None:
+            raise ValueError("No worklist yet: choose Find professors first.")
+        return self._web_step(["--from-worklist", str(path)], log, config_file, "Reading the pasted pages")
 
     def saved_pages_supported(self):
         """Whether this version of the website step reads pages saved in the browser (--from-saved)."""
@@ -968,9 +991,26 @@ class Workspace:
         return {"path": path, "summary": results_summary(path)}
 
     def worklist_path(self, config_file=None):
-        out = Path(self.finder_settings(config_file)["output_dir"])
-        files = [p for p in out.glob("Web_complement_*.xlsx") if not p.name.startswith("~$")]
-        return max(files, key=lambda p: p.stat().st_mtime) if files else None
+        """The worklist of the newest professor list (Worklist_<date>.xlsx, written with the coverage sheets)."""
+        js = coverage.newest_finder_output(Path(self.finder_settings(config_file)["output_dir"]))
+        if js is None:
+            return None
+        path = coverage.worklist_path(js)
+        return path if path.exists() else None
+
+    def worklist_view(self, config_file=None):
+        """The institutions shown in the worklist now, with the counters per country ("20 of 54")."""
+        path = self.worklist_path(config_file)
+        return coverage.worklist_view(path) if path else None
+
+    def next_worklist(self, step=1, config_file=None):
+        """Show the next 20 institutions below target of every country (step 0: back to the first 20)."""
+        path = self.worklist_path(config_file)
+        if path is None:
+            raise ValueError("No worklist yet: choose Find professors first.")
+        size = coverage.settings(self.finder_settings(config_file))["worklist_size"]
+        coverage.page_worklist(path, step, size)
+        return coverage.worklist_view(path)
 
     def open_worklist(self, config_file=None):
         """The newest worklist, set to open on its sheet 'Worklist (your turn)'."""

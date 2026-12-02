@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scraper_app import defaults, field  # noqa: E402
 from scraper_app.workspace import (Workspace, coverage_text, estimate_text, explicit_countries, journals_value,  # noqa: E402
                                    merge_translations, own_keywords, parse_usage, people_per_country, read_yaml,
-                                   results_summary, results_text, terms, update_yaml, usage_text, write_yaml)
+                                   results_summary, results_text, terms, update_yaml, usage_text, worklist_text, write_yaml)
 from professor_finder import config, field_expand as fe  # noqa: E402
 from professor_finder.finder import Finder  # noqa: E402
 import test_field_expand as tfe  # noqa: E402
@@ -549,6 +549,9 @@ def fake_steps(workspace, out, tc, calls, fail=()):
             Workbook().save(book)
             lines = ["10:00:00 OpenAlex: 40 requests, 3 answered from the cache, cost $0.0040 = 0.4% of the free daily "
                      "allowance (limit for this run 40%).", f"10:00:01 Workbook ready: {book}"]
+        elif args[:2] == ["professor_finder", "core-works"]:
+            lines = ["10:00:02 Core-topic works: 1 core topics in 2 countries. OpenAlex: 20 requests, cost $0.0020 = "
+                     "0.2% of the free daily allowance."]
         elif args[0] == "professor_finder.web_find":
             book = out / f"Web_complement_2026-12-01_{len(calls)}.xlsx"
             wb = Workbook()
@@ -581,21 +584,23 @@ def test_complete_the_list():
         assert workspace.search_categories() == ["university", "research institute", "hospital"]
         assert workspace.save_search_categories(["hospital", "university"])
         text = workspace.prof_file.read_text(encoding="utf-8")
-        assert read_yaml(workspace.prof_file)["coverage"] == {"search_categories": ["university", "hospital"]}
+        assert read_yaml(workspace.prof_file)["coverage"]["search_categories"] == ["university", "hospital"]
         assert workspace.search_categories() == ["university", "hospital"]
         assert not workspace.save_search_categories(["university", "hospital"])        # unchanged: not written
         assert workspace.prof_file.read_text(encoding="utf-8") == text
         with patch.object(Workspace, "_python", side_effect=fake_steps(workspace, out, tc, calls)):
             built = workspace.build_institution_list(log.append)
-            assert calls[-1] == ["professor_finder.institution_db", "--countries", "DE,AT"]
-            assert built["share"] == 0.004 and built["workbook"].name.startswith("Institutions_Europe") and not built["stopped"]
+            assert calls[-2:] == [["professor_finder.institution_db", "--countries", "DE,AT"],
+                                  ["professor_finder", "core-works", "--countries", "DE,AT"]], calls[-2:]
+            assert abs(built["share"] - 0.006) < 1e-9 and built["workbook"].name.startswith("Institutions_Europe") and not built["stopped"]
             first = workspace.update_coverage(log.append)
             assert first["path"] == js.with_suffix(".xlsx") and first["summary"]["coverage"]["university"] == (5, 1)
             assert coverage_text(first["summary"]["coverage"]) == ("1 of 5 universities and 1 of 2 institutes and "
                                                                     "hospitals reached the target.")
-            # every kind ticked: the website step chooses the institutions itself
+            # every kind ticked: the institutions below target of the coverage sheets (the same the targets count)
             web = workspace.search_websites(["university", "research institute", "hospital"], log.append)
-            assert calls[-1] == ["professor_finder.web_find"] and web["workbook"].name.startswith("Web_complement_")
+            assert calls[-1][:2] == ["professor_finder.web_find", "--institutions"], calls[-1]
+            assert web["workbook"].name.startswith("Web_complement_")
             # only some kinds: the institutions below target of those kinds, at most institutions_per_country each
             assert workspace.below_target(["hospital"]) == ["https://ror.org/h1"]
             # one per country (institutions_per_country: 1), the most field works first: Wien (AT), Beta (DE)
@@ -607,14 +612,20 @@ def test_complete_the_list():
                 workspace.search_websites(["university", "hospital"], log.append)
             parts = [c for c in calls if "--tag" in c]
             assert len(parts) >= 2 and parts[0][-2:] == ["--tag", "part1"], calls[-3:]
-            # the worklist opens on its own sheet, with one tab selected
+            # the worklist (written with the coverage sheets) opens on its own sheet, with one tab selected
             path = workspace.open_worklist()
+            assert path.name == "Worklist_2026-12-01_1200.xlsx", path
             book = load_workbook(path)
             assert book.active.title == "Worklist (your turn)"
-            assert [ws.sheet_view.tabSelected for ws in book.worksheets] == [False, True]
+            assert [bool(ws.sheet_view.tabSelected) for ws in book.worksheets] == [True, False, False, False]
             book.close()
+            view = workspace.worklist_view()
+            assert view["total"] >= 1 and view["shown"] == view["total"] and view["rows"]
+            assert worklist_text(view).startswith(f"Your worklist: {view['shown']} of {view['total']} institutions")
+            again = workspace.next_worklist(1)          # fewer than 20 per country: the same ones again
+            assert again["shown"] == view["shown"]
             workspace.read_worklist(log.append)
-            assert calls[-1] == ["professor_finder.web_find", "--from-worklist"]
+            assert calls[-1] == ["professor_finder.web_find", "--from-worklist", str(path)]
             if workspace.saved_pages_supported():
                 workspace.read_saved_pages([Path(temp) / "a.html", Path(temp) / "b.mhtml"], "Universität Gamma", log.append)
                 assert calls[-2:] == [["professor_finder.web_find", "--from-saved", str(Path(temp) / "a.html"),
@@ -631,8 +642,8 @@ def test_complete_the_list():
             done = workspace.do_everything(None, "", "auto", ["university", "research institute", "hospital"], log.append,
                                            notes.append)
             assert [c[0] if c[0] != "professor_finder" else " ".join(c[:2]) for c in calls] == [
-                "professor_finder run", "professor_finder.institution_db", "professor_finder.web_find",
-                "professor_finder coverage"], calls
+                "professor_finder run", "professor_finder.institution_db", "professor_finder core-works",
+                "professor_finder.web_find", "professor_finder coverage"], calls
             assert done["steps"] == ["professors", "institutions", "websites", "coverage"] and done["worklist"].exists()
             assert notes[0] == "Step 2 of 5: finding professors…" and done["coverage"]["summary"]["coverage"]
         # a step that fails stops the chain and says which steps are done
@@ -749,6 +760,23 @@ def test_window():
             with patch.object(workspace, "open_worklist", return_value=None):
                 app.open_worklist()
             assert box.showinfo.called
+            # the worklist in the window: the institutions shown, a counter and Next 20
+            view = {"rows": [{"Country": "DE", "Institution": "Universität Gamma", "Category": "University",
+                              "Core-topic works": 12, "Found so far": 1, "Target": 2,
+                              "Paste the right page address here": "https://gamma.example/team"}],
+                    "counters": {"DE": (1, 20, 54), "AT": (1, 14, 14)}, "shown": 34, "total": 68}
+            app.show_worklist(view)
+            assert app.worklist_var.get() == ("Your worklist: 34 of 68 institutions below target shown (Austria 1-14 "
+                                              "of 14, Germany 1-20 of 54).")
+            row = app.worklist_tree.item(app.worklist_tree.get_children("")[0], "values")
+            assert list(row) == ["Germany", "Universität Gamma", "University", "12", "1 / 2", "yes"], row
+            with patch.object(workspace, "next_worklist", return_value={**view, "counters": {"DE": (21, 40, 54)},
+                                                                         "shown": 20}) as nxt:
+                app.page_worklist(1)
+            assert nxt.call_args.args == (1,) and "21-40 of 54" in app.worklist_var.get()
+            with patch.object(workspace, "next_worklist", side_effect=ValueError("No worklist yet")):
+                app.page_worklist(1)
+            assert "No worklist yet" in str(box.showinfo.call_args)
             app.show("PhD positions")
             root.update()
             assert "translated terms" in app.position_translations.get()

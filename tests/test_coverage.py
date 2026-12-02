@@ -18,6 +18,9 @@ from professor_finder import __main__ as cli, config as config_mod, coverage, ex
 from professor_finder.finder import Professor, from_dict, to_dicts  # noqa: E402
 
 TOPICS = ["T10058", "T11843", "T10003"]
+# parts 2-5 test the merge itself: every website person is merged and a small field counts (part 6 tests the
+# defaults: the strict merge, activity thresholds, organisations left out and the worklist)
+LENIENT = {"web_merge": "all", "active_min_works": 3, "active_min_people": 1}
 QUIET = lambda _line: None  # noqa: E731
 
 
@@ -34,7 +37,8 @@ def setup(tmp: Path):
     out.mkdir()
     cfg_path = tmp / "professors_config.yaml"
     cfg_path.write_text(yaml.safe_dump({"topics": TOPICS, "output_dir": str(out), "cache_dir": str(cache),
-                                        "core_journals_only": True, "to_year": 2026}), encoding="utf-8")
+                                        "core_journals_only": True, "to_year": 2026,
+                                        "coverage": dict(LENIENT)}), encoding="utf-8")
     cfg = config_mod.load(cfg_path)
     conn = idb.connect(idb.db_path(cfg))
     orgs = [  # org_id, OpenAlex ID, name, country, category, network, field works (None: not in the counts)
@@ -217,8 +221,9 @@ def test_merge_and_sheets():
         assert "Website results merged: Web_complement_2026-12-01.json" in readme and "Coverage of your field" in readme
         wo = wb["Website only"]
         engel = next(r for r in wo.iter_rows(min_row=2) if r[3].value == "Emil Engel")
-        assert engel[9].hyperlink.target == "https://gamma.example/team/" and engel[8].value == "yes"
-        assert next(r for r in wo.iter_rows(min_row=2) if r[3].value == "Petra Pi")[8].value == "no"   # low confidence
+        assert engel[11].hyperlink.target == "https://gamma.example/team/" and engel[10].value == "yes"
+        assert next(r for r in wo.iter_rows(min_row=2) if r[3].value == "Petra Pi")[10].value == "no"   # low confidence
+        assert coverage.WEB_CHECK_SHEET not in wb.sheetnames          # web_merge: all
         wb.close()
     print("2 OK: website results merged (confirmed, moved up, added, website only, newest reading wins, other field "
           "and old files left out), coverage per institution and country, sheets")
@@ -305,7 +310,8 @@ def test_web_find_json_contract():
         cfg_path.write_text(yaml.safe_dump({
             "topics": ["T10058"], "output_dir": str(out), "cache_dir": str(tmp / "cache"),
             "field_profile": {"keywords": ["entrepreneurship"], "translations": {"entrepreneurship": {"de": ["Unternehmertum"]}}},
-            "web_complement": {"pages_per_institution": 6, "parallel_sites": 1, "delay_seconds": 0}}), encoding="utf-8")
+            "web_complement": {"pages_per_institution": 6, "parallel_sites": 1, "delay_seconds": 0},
+            "coverage": dict(LENIENT)}), encoding="utf-8")
         orig = wf.WebClient.__init__
 
         def init(self, *a, **kw):
@@ -341,7 +347,8 @@ def test_finder_run_writes_coverage():
         cfg, out = setup(tmp)
         (tmp / "professors_config.yaml").write_text(yaml.safe_dump({
             "topics": TOPICS, "output_dir": str(out), "cache_dir": str(tmp / "cache"), "core_journals_only": True,
-            "to_year": 2026, "country_groups": [{"name": "Europe", "countries": ["DE", "AT"], "max_per_country": 3}]}),
+            "to_year": 2026, "country_groups": [{"name": "Europe", "countries": ["DE", "AT"], "max_per_country": 3}],
+            "coverage": dict(LENIENT)}),
             encoding="utf-8")
         old, _m, _o = make_run(cfg, out, "Professors_2026-11-30_0900")
         write_web(out, "Web_complement_2026-11-30.json", old.name, datetime.now() - timedelta(hours=2), [
@@ -382,10 +389,211 @@ def test_finder_run_writes_coverage():
     print("5 OK: a finder run writes its list, the run information and the coverage sheets, with earlier website results")
 
 
+# ----------------------------------------------------------------------------------------- 6
+def test_defaults_strict_activity_worklist():
+    """The defaults: an institution is active with enough core-topic works (a threshold that grows with the country)
+    or enough people on the lists; banks, ministries and funders are left out; website people are merged only with a
+    professor title and a specific field term on their own line or unit (the others go to 'Website - to check');
+    nobody moves up on a website result; the worklist shows 20 per country at a time and keeps what was typed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        out, cache = tmp / "out", tmp / "cache"
+        out.mkdir()
+        cfg_path = tmp / "professors_config.yaml"
+        base = {"topics": TOPICS, "output_dir": str(out), "cache_dir": str(cache), "core_journals_only": True,
+                "to_year": 2026, "topic_weights": {"T10058": {"weight": 1, "tier": "core"},
+                                                  "T11843": {"weight": 0.6, "tier": "adjacent"},
+                                                  "T10003": {"weight": 0.5, "tier": "subfield"}},
+                "field_profile": {"keywords": ["entrepreneurship", "innovation"], "broad_keywords": ["innovation"],
+                                  "translations": {"entrepreneurship": {"de": ["Entrepreneurship; Unternehmertum"]}}}}
+        cfg_path.write_text(yaml.safe_dump(base), encoding="utf-8")
+        cfg = config_mod.load(cfg_path)
+        assert coverage.core_topics(cfg) == ["T10058"]
+        conn = idb.connect(idb.db_path(cfg))
+        orgs = [  # org_id, OpenAlex ID, name, category, all field works, core-topic works
+            ("https://ror.org/u1", "I1", "Universität Alpha", "university", 50, 30),
+            ("https://ror.org/u2", "I2", "Universität Beta", "university", 30, 4),     # few core works, 2 people
+            ("https://ror.org/u3", "I3", "Universität Gamma", "university", 20, 12),
+            ("https://ror.org/u4", "I4", "Universität Delta", "university", 15, 0),
+            ("https://ror.org/i1", "I10", "Max-Planck-Institut für Innovation", "research institute", 14, 11),
+            ("https://ror.org/b1", "I11", "Deutsche Bundesbank", "research institute", 60, 40),
+        ]
+        idb.insert_orgs(conn, [idb.org_row(org_id=o, ror_id=o, openalex_id=i, name=n, country="DE", category=cat,
+                                           kept=1, network="", city="X", domains=n.split()[-1].lower() + ".example")
+                               for o, i, n, cat, _a, _c in orgs])
+        for topics, col in ((TOPICS, 4), (["T10058"], 5)):
+            tkey = idb.topic_key(topics, cfg)
+            conn.execute("INSERT OR REPLACE INTO field_runs VALUES (?,?,?,?,?,?,?,?)",
+                         (tkey, "DE", ",".join(topics), 1, 1, 6, 6, "2026-12-01T10:00:00"))
+            conn.executemany("INSERT INTO field_works VALUES (?,?,?,?,?)",
+                             [(tkey, "DE", o[1], o[0], o[col]) for o in orgs])
+        conn.commit()
+        conn.close()
+        js, _main, _more = make_run(cfg, out)
+        js.with_name(js.stem + coverage.RUN_INFO_SUFFIX).unlink()
+        coverage.write_run_info(js, {**cfg, "min_supervisor_score": 50},
+                                type("F", (), {"country_stats": {"DE": {"cap": 3, "passed": 9, "shown": 3}},
+                                               "notes": [], "cost_estimate": {},
+                                               "http": type("H", (), {"stats": {}})})())
+
+        def wp(name, inst_key, iid, inst, match, terms, cls="Professor", oid="", conf="high"):
+            return {**web_person(name, inst_key, [iid], inst, conf, "not in OpenAlex" if not oid else "already listed",
+                                 oid, cls=cls), "field_match": match, "field_terms": terms}
+        write_web(out, "Web_complement_2026-12-01.json", js.name, datetime.now(), [
+            wp("Emil Engel", "https://ror.org/u3", "I3", "Universität Gamma", "own line", ["Unternehmertum"]),
+            wp("Dieter Dorn", "https://ror.org/u2", "I2", "Universität Beta", "unit", ["entrepreneurship"], oid="A4"),
+            wp("Clara Christ", "https://ror.org/u2", "I2", "Universität Beta", "page only", ["entrepreneurship"],
+               oid="A3"),
+            wp("Ina Ideen", "https://ror.org/u3", "I3", "Universität Gamma", "own line", ["innovation"]),
+            wp("Petra Pi", "https://ror.org/u3", "I3", "Universität Gamma", "own line", ["entrepreneurship"],
+               cls="Chair or head")])
+        logs = []
+        res = coverage.refresh(cfg, js, log=logs.append)["result"]
+        s = res.settings
+        assert s["web_merge"] == "strict" and s["active_min_works"] == 10 and s["worklist_size"] == 20
+        # strict merge
+        why = {w["name"]: w["_why_not"] for w in res.to_check}
+        assert set(why) == {"Clara Christ", "Ina Ideen", "Petra Pi"}, why
+        assert why["Clara Christ"].startswith("the field is not on the person's own line")
+        assert why["Ina Ideen"].startswith("only general words") and "is not a professor title" in why["Petra Pi"]
+        by = {p.name: p for p in res.people + res.more}
+        assert by["Clara Christ"].supervisor_score == 60 and not by["Clara Christ"].web_title
+        dorn = by["Dieter Dorn"]               # confirmed (+5) but stays in More candidates
+        assert dorn.web_title and dorn.supervisor_score == 66 and dorn in res.more and dorn.list_band
+        assert [w["name"] for w in res.web_only] == ["Emil Engel"]
+        # activity: core-topic works >= 10 (threshold), or 3 people on the lists; the Bundesbank is left out
+        names = {r.name for r in res.rows}
+        assert names == {"Universität Alpha", "Universität Gamma", "Max-Planck-Institut für Innovation"}, names
+        assert [p.name for p in res.left_out] == ["Deutsche Bundesbank"] and res.thresholds["DE"] == 10
+        gamma = next(r for r in res.rows if r.name == "Universität Gamma")
+        assert gamma.core_works == 12 and gamma.works == 20 and len(gamma.confirmed) == 1     # Engel; not Pi or Ideen
+        de = next(d for d in res.summary if d["country"] == "DE")
+        assert de["to_check"] == 3 and de["left_out"] == 1 and de["university"] == [2, 1], de
+        wb = load_workbook(js.with_suffix(".xlsx"), read_only=True)
+        assert coverage.WEB_CHECK_SHEET in wb.sheetnames
+        chk = list(wb[coverage.WEB_CHECK_SHEET].iter_rows(values_only=True))
+        assert "Why not merged" in chk[0] and len(chk) == 4
+        uni = list(wb["Universities"].iter_rows(values_only=True))
+        assert [r[1] for r in uni[1:]] == ["Universität Alpha", "Universität Gamma"]       # most core works first
+        assert uni[0][5] == "Core-topic works" and uni[1][5] == 30
+        wb.close()
+        # the threshold grows with the country: 20% of DE's 97 core-topic works = 19
+        cfg2 = config_mod.load(cfg_path)
+        cfg2["coverage"] = {"active_share_of_country": 0.2, "active_min_people": 0}
+        res2 = coverage.build(cfg2, *[coverage.load_finder_output(js)[k] for k in ("people", "more", "below", "info")],
+                              out, js, QUIET)
+        assert res2.thresholds["DE"] == 19 and {r.name for r in res2.rows} == {"Universität Alpha"}
+        # the Professors database columns, when present
+        p = coverage.Place(key="x", name="Some Institute", country="DE", category="research institute", supervision="no")
+        assert coverage.left_out_why(p, s).startswith("supervision unlikely")
+        p = coverage.Place(key="y", name="Nationalbank Institut", country="DE", category="university")
+        assert coverage.left_out_why(p, s) == ""                       # names never exclude a university
+
+        # the worklist: 20 per country at a time, typed addresses kept
+        wl = coverage.worklist_path(js)
+        assert wl.name == "Worklist_2026-12-01_1200.xlsx" and wl.exists()
+        entries = [{"Country": "DE", "Institution": f"Uni {k:02d}", "Category": "University", "Core-topic works": 100 - k,
+                    "Found so far": 0, "Target": 2, "Status": "nobody found", "Institution key": f"k{k}"}
+                   for k in range(25)]
+        entries += [{"Country": "AT", "Institution": f"AT Uni {k}", "Category": "University", "Core-topic works": 9 - k,
+                     "Institution key": f"a{k}"} for k in range(3)]
+        info = coverage.write_worklist(wl, entries, 20, 0)
+        assert info["shown"] == 23 and info["total"] == 28 and info["counters"]["DE"] == (1, 20, 25)
+        from openpyxl import load_workbook as lw
+        book = lw(wl)
+        ws = book[coverage.WORKLIST_SHEET]
+        head = [c.value for c in ws[1]]
+        for need in ("Institution key", "Institution", "Country", "Category", "Paste the right page address here",
+                     "Saved page file (Ctrl+S)"):
+            assert need in head, need
+        row = next(r for r in ws.iter_rows(min_row=2) if r[head.index("Institution")].value == "Uni 03")
+        row[head.index("Paste the right page address here")].value = "https://uni03.example/team"
+        book.save(wl)
+        info = coverage.page_worklist(wl, 1, 20)
+        assert info["counters"]["DE"] == (21, 25, 25) and info["counters"]["AT"] == (1, 3, 3)
+        view = coverage.worklist_view(wl)
+        shown = [r["Institution"] for r in view["rows"]]
+        assert shown[:5] == [f"Uni {k}" for k in range(20, 25)] and "Uni 03" in shown      # typed: kept and shown
+        assert next(r for r in view["rows"] if r["Institution"] == "Uni 03")[
+            "Paste the right page address here"] == "https://uni03.example/team"
+        assert view["shown"] == 8 and view["total"] == 28
+        assert coverage.page_worklist(wl, 1, 20)["counters"]["DE"] == (1, 20, 25)       # wraps to the start
+        assert coverage.page_worklist(wl, 0, 20)["counters"]["DE"] == (1, 20, 25)
+    print("6 OK: defaults (strict website merge, 'Website - to check', activity by core-topic works and people, "
+          "banks left out, worklist 20 per country with Next 20 and typed addresses kept)")
+
+
+# ----------------------------------------------------------------------------------------- 7
+def test_core_works_command():
+    """python -m professor_finder core-works counts the core topics only (institution database), with its cost."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        cfg, out = setup(tmp)
+        path = tmp / "professors_config.yaml"
+        assert cli.main(["core-works", "--config", str(path)]) == 0          # no tiers: every topic is core
+        assert "Every topic of the field is a core topic" in (out / "run_log.txt").read_text(encoding="utf-8")
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data["topic_weights"] = {"T10058": {"weight": 1, "tier": "core"}, "T11843": {"weight": 0.5, "tier": "adjacent"},
+                                 "T10003": {"weight": 0.5, "tier": "subfield"}}
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+        seen = {}
+
+        def fake(conn, cfg, http, countries, topic_ids, log, max_pages, refresh, guard):
+            seen.update(countries=countries, topics=topic_ids)
+            return {"countries": len(countries)}
+        with patch.object(idb, "field_activity", fake):
+            assert cli.main(["core-works", "--config", str(path), "--countries", "DE,AT"]) == 0
+        assert seen == {"countries": ["DE", "AT"], "topics": ["T10058"]}, seen
+        log = (out / "run_log.txt").read_text(encoding="utf-8")
+        assert "Core-topic works: 1 core topics in 2 countries. OpenAlex: 0 requests, cost $0.0000 = 0.0% of the free " \
+               "daily allowance." in log, log[-400:]
+    print("7 OK: the core-works command counts the core topics only")
+
+
+# ----------------------------------------------------------------------------------------- 8
+def test_bat_commands():
+    """find_on_websites.bat: 'websites' reads the institutions below target and updates the workbook and worklist;
+    'worklist --next' pages it; 'worklist --read' reads the pasted pages, then updates both."""
+    from professor_finder import web_find as wf
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        cfg, out = setup(tmp)
+        path = str(tmp / "professors_config.yaml")
+        js, _m, _o = make_run(cfg, out)
+        calls = []
+
+        def fake(argv, fetcher=None, http=None):
+            calls.append(list(argv))
+            write_web(out, "Web_complement_2026-12-02.json", js.name, datetime.now(), [
+                web_person("Emil Engel", "https://ror.org/u3", ["I3"], "Universität Gamma", "high", "not in OpenAlex")])
+            return 0
+        with patch.object(wf, "main", fake):
+            assert cli.main(["websites", "--config", path]) == 0
+            ids = calls[-1][calls[-1].index("--institutions") + 1].split("; ")
+            # below target, per country the most active first: Wien (AT); Beta, Gamma, Delta, Zeta (DE)
+            assert ids == ["https://ror.org/a1", "https://ror.org/u2", "https://ror.org/u3", "https://ror.org/u4",
+                           "https://ror.org/h1"], ids
+            wl = coverage.worklist_path(js)
+            assert wl.exists() and js.with_suffix(".xlsx").exists()
+            wb = load_workbook(js.with_suffix(".xlsx"), read_only=True)
+            assert "Emil Engel" in [r[3] for r in wb["Website only"].iter_rows(values_only=True)]
+            wb.close()
+            assert cli.main(["worklist", "--config", path, "--next"]) == 0
+            assert cli.main(["worklist", "--config", path, "--read"]) == 0
+            assert calls[-1][-2:] == ["--from-worklist", str(wl)], calls[-1]
+        log = (out / "run_log.txt").read_text(encoding="utf-8")
+        assert "Website step for 5 institutions below target" in log and f"Done: worklist -> {wl}" in log
+        assert "  Germany: 1-" in log and "  Austria: 1-1 of 1" in log, log[-600:]
+    print("8 OK: the commands of find_on_websites.bat (websites, worklist --next, worklist --read)")
+
+
 if __name__ == "__main__":
     test_settings_and_names()
     test_merge_and_sheets()
     test_refresh_keeps_user_columns()
     test_web_find_json_contract()
     test_finder_run_writes_coverage()
+    test_defaults_strict_activity_worklist()
+    test_core_works_command()
+    test_bat_commands()
     print("coverage tests passed")
