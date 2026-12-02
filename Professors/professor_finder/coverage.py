@@ -59,7 +59,7 @@ DEFAULTS = {
     "web_title_bonus": 5,       # Supervisor score points for a title confirmed on the institution's website
     "merge_web": True,          # merge the website step's results (Web_complement_*.json) into the workbook
     # strict: only people with a professor title whose own line or unit names a specific term of your field are
-    # merged (and nobody moves to the main list on a website result alone); the others go to "Website: to check".
+    # merged (and nobody moves to the main list on a website result alone); the others go to "Website - to check".
     # all: every website person is merged.
     "web_merge": "strict",
     "web_results_days": 180,    # website results older than this are not merged (0 = any age)
@@ -816,9 +816,15 @@ def build(cfg: dict, people: list, more: list, below: list, info: dict | None, o
             return True
         return p.supervisor_score >= lowest.get(p.country_code, 0)
 
-    strict = s["web_merge"] == "strict"       # strict: nobody moves to the main list on a website result alone
-    for p in list(band) if not strict else []:
-        if id(p) in web_of and p.web_confidence and _conf(web_of[id(p)]) >= need and reaches_main(p):
+    # A 'More candidates' person whose title is confirmed on a website moves up when the new score reaches the main
+    # list. Strict: only someone the finder holds, confirmed on their own institution's website (the strict rule has
+    # already checked the professor title and the field on their own line or unit): two independent sources. People
+    # known only from a website never go to the main list.
+    strict = s["web_merge"] == "strict"
+    for p in list(band):
+        w = web_of.get(id(p))
+        if w is not None and p.web_confidence and _conf(w) >= need and reaches_main(p) \
+                and (not strict or _own_institution(p, w)):
             band.remove(p)
             p.list_band = ""
             p.why_listed += "; moved up from More candidates"
@@ -890,6 +896,15 @@ def build(cfg: dict, people: list, more: list, below: list, info: dict | None, o
     log(res.text + (f"; {stats['confirmed by a website']} titles confirmed on websites, {stats['added']} people added, "
                     f"{stats['website only']} only on websites" if web["files"] else ""))
     return res
+
+
+def _own_institution(p, w: dict) -> bool:
+    """Whether a website record comes from the institution the finder lists the person at."""
+    iid = str(getattr(p, "institution_id", "") or "")
+    if iid and iid in {str(i) for i in w.get("institution_openalex_ids") or []}:
+        return True
+    a, b = fold(getattr(p, "institution", "") or "").strip(), fold(w.get("institution") or "").strip()
+    return bool(a) and a == b
 
 
 def specific_terms(cfg: dict) -> set[str]:
@@ -1190,7 +1205,9 @@ def readme_lines(res: Result) -> list[str]:
              "Nobody moves to the main list on a website result alone. " if strict else "")
             + "People the finder lists get the title from their institution's page in 'Title on the institution's "
             f"website', the page in 'Website evidence', and +{s['web_title_bonus']:g} on the Supervisor score. "
-            + ("" if strict else "A 'More candidates' person whose new score reaches the main list moved up. ")
+            + ("A 'More candidates' person confirmed on their own institution's website whose new score reaches the "
+               "main list moved up (two sources: the finder and the website). " if strict else
+               "A 'More candidates' person whose new score reaches the main list moved up. ")
             + "People the finder did not list but OpenAlex knows are added with 'Found by: website' on 'More "
             "candidates'" + ("" if strict else " (or the main list, by their score)") + ". People only on websites "
             "(not in OpenAlex) are on the sheet 'Website only'.",

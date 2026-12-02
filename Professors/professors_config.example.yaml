@@ -153,7 +153,8 @@ coverage:
   web_results_days: 180
   # strict: a website person is merged only with a professor title and a specific term of your field on their
   # own line or unit; everyone else goes to the sheet "Website - to check" (not counted toward targets), and
-  # nobody moves to the main list on a website result alone. all: every website person is merged.
+  # nobody moves to the main list on a website result alone (someone on More candidates moves up when their own
+  # institution's website confirms the title and the new score reaches it). all: every website person is merged.
   web_merge: strict
   # Institutions below target shown per country in your worklist at a time (most active first; Next 20).
   worklist_size: 20

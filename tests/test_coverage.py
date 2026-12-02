@@ -394,7 +394,7 @@ def test_defaults_strict_activity_worklist():
     """The defaults: an institution is active with enough core-topic works (a threshold that grows with the country)
     or enough people on the lists; banks, ministries and funders are left out; website people are merged only with a
     professor title and a specific field term on their own line or unit (the others go to 'Website - to check');
-    nobody moves up on a website result; the worklist shows 20 per country at a time and keeps what was typed."""
+    a More candidate confirmed on their own institution's website moves up; the worklist shows 20 per country at a time and keeps what was typed."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         out, cache = tmp / "out", tmp / "cache"
@@ -458,8 +458,15 @@ def test_defaults_strict_activity_worklist():
         assert why["Ina Ideen"].startswith("only general words") and "is not a professor title" in why["Petra Pi"]
         by = {p.name: p for p in res.people + res.more}
         assert by["Clara Christ"].supervisor_score == 60 and not by["Clara Christ"].web_title
-        dorn = by["Dieter Dorn"]               # confirmed (+5) but stays in More candidates
-        assert dorn.web_title and dorn.supervisor_score == 66 and dorn in res.more and dorn.list_band
+        # More candidates, confirmed on his own institution's website (professor title, field on his unit): +5, and
+        # 66 reaches the main list (lowest there 60): two sources, so he moves up
+        dorn = by["Dieter Dorn"]
+        assert dorn.web_title and dorn.supervisor_score == 66 and dorn in res.people and not dorn.list_band
+        assert "moved up from More candidates" in dorn.why_listed and res.stats.get("moved up") == 1
+        # a website page of another institution is not a second source for moving up
+        assert coverage._own_institution(dorn, {"institution_openalex_ids": ["I2"], "institution": "x"})
+        assert coverage._own_institution(dorn, {"institution_openalex_ids": [], "institution": "Universitat Beta"})
+        assert not coverage._own_institution(dorn, {"institution_openalex_ids": ["I3"], "institution": "Universität Gamma"})
         assert [w["name"] for w in res.web_only] == ["Emil Engel"]
         # activity: core-topic works >= 10 (threshold), or 3 people on the lists; the Bundesbank is left out
         names = {r.name for r in res.rows}

@@ -93,8 +93,10 @@ specific term of your field (one of your keywords or its translation, not a broa
 goes to "Website - to check". Merged people already listed get the title from their institution's page ("Title on
 the institution's website", with the page in "Website evidence") and 5 extra points (`coverage: web_title_bonus`);
 people OpenAlex knows but the finder did not list are added to "More candidates" with "Found by: website"; the
-others go to "Website only". Nobody moves to the main list on a website result alone. With `web_merge: all` every
-website person is merged and someone whose new score reaches the main list moves up. Every website result of the same
+others go to "Website only". Nobody moves to the main list on a website result alone: someone on "More candidates"
+moves up only when their own institution's website confirms the title (two sources: the finder and the website) and
+the new score reaches the main list. With `web_merge: all` every website person is merged, and anyone confirmed whose
+new score reaches the main list moves up. Every website result of the same
 field is used, and for each institution the newest reading counts, so nothing is lost when a website run stops early.
 The finder's own `.json` list is never changed. To update a workbook after a website run without searching again,
 the app does it for you, and so does every choice of `find_on_websites.bat`; on the command line:
