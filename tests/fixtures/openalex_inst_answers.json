@@ -282,6 +282,40 @@
      "https://openalex.org/I190000012"
     ],
     "country_code": "DE"
+   },
+   {
+    "id": "https://openalex.org/I190000030",
+    "ror": "https://ror.org/04byxyr05",
+    "display_name": "Deutsche Bundesbank",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "other",
+    "homepage_url": "",
+    "works_count": 5000,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000030"
+    ],
+    "country_code": "DE"
+   },
+   {
+    "id": "https://openalex.org/I190000031",
+    "ror": "https://ror.org/0bernstei",
+    "display_name": "Bernstein Center Munich",
+    "display_name_alternatives": [],
+    "display_name_acronyms": [],
+    "type": "government",
+    "homepage_url": "",
+    "works_count": 200,
+    "geo": {
+     "city": ""
+    },
+    "lineage": [
+     "https://openalex.org/I190000031"
+    ],
+    "country_code": "DE"
    }
   ],
   "at": [

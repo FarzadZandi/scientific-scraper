@@ -53,8 +53,10 @@ EUROPE = ["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR"
 RESEARCH_TYPES = ["education", "facility", "government", "nonprofit"]      # always kept
 # Kept only with research evidence ("research"), always ("all") or never ("none"). Funders are never kept.
 CONDITIONAL_TYPES = {"healthcare": "research", "company": "research", "other": "research", "archive": "research"}
-CATEGORIES = ["university", "research institute", "hospital", "other"]
+CATEGORIES = ["university", "research institute", "hospital", "funder", "government body",
+              "central bank or regulator", "international organisation", "other"]
 RANK_CATEGORIES = ["university", "research institute", "hospital"]
+NO_TARGET = ["funder", "government body", "central bank or regulator", "international organisation", "other"]
 ZENODO = "https://zenodo.org"
 ROR_CONCEPT = "6347574"      # Zenodo concept record of the ROR data dump; resolves to the newest release
 OPENALEX = "https://api.openalex.org"
@@ -69,12 +71,15 @@ OA_SELECT = ("id,ror,display_name,display_name_alternatives,display_name_acronym
 # Umbrella organisations whose branches are listed under them (ROR ID; the name pattern catches rows that
 # have no ROR parent, for example rows only OpenAlex knows).
 NETWORKS = [
-    {"name": "Fraunhofer-Gesellschaft", "ror": "https://ror.org/05hkkdn48", "pattern": r"\bfraunhofer"},
-    {"name": "Max Planck Society", "ror": "https://ror.org/01hhn8329", "pattern": r"max.planck.(institut|forschung)"},
+    # umbrella: the category of the umbrella organisation itself when its institutes are listed separately
+    {"name": "Fraunhofer-Gesellschaft", "ror": "https://ror.org/05hkkdn48", "pattern": r"\bfraunhofer",
+     "umbrella": "funder"},
+    {"name": "Max Planck Society", "ror": "https://ror.org/01hhn8329", "pattern": r"max.planck.(institut|forschung)",
+     "umbrella": "funder"},
     {"name": "Leibniz Association", "ror": "https://ror.org/01n6r0e97",
-     "pattern": r"leibniz.(institut|zentrum|centre|center|forschung|information)"},
+     "pattern": r"leibniz.(institut|zentrum|centre|center|forschung|information)", "umbrella": "funder"},
     {"name": "Helmholtz Association", "ror": "https://ror.org/0281dp749",
-     "pattern": r"helmholtz.?(zentrum|centre|center|institut)"},
+     "pattern": r"helmholtz.?(zentrum|centre|center|institut)", "umbrella": "funder"},
     {"name": "CNRS", "ror": "https://ror.org/02feahw73", "pattern": ""},
     {"name": "CSIC", "ror": "https://ror.org/02gfc7t72", "pattern": ""},
     {"name": "CNR", "ror": "https://ror.org/04zaypm56", "pattern": ""},
@@ -90,6 +95,9 @@ NETWORKS = [
     {"name": "Slovak Academy of Sciences", "ror": "https://ror.org/03h7qq074", "pattern": ""},
     {"name": "Bulgarian Academy of Sciences", "ror": "https://ror.org/01x8hew03", "pattern": ""},
     {"name": "Hungarian Research Network", "ror": "https://ror.org/04w6pnc49", "pattern": ""},
+    {"name": "ETH Domain", "ror": "https://ror.org/01rvn4p91", "pattern": "", "umbrella": "funder"},
+    {"name": "Ludwig Boltzmann Gesellschaft", "ror": "https://ror.org/01v1jam04",
+     "pattern": r"ludwig boltzmann institut", "umbrella": "funder"},
 ]
 # Official counts the audit compares with (checked 1 Dec 2026). "network" counts kept rows under that
 # network; "category" counts kept rows of that category in the country.
@@ -128,13 +136,16 @@ OFFICIAL_COUNTS = [
 SCHEMA_VERSION = "2"
 ORG_COLS = ["org_id", "ror_id", "openalex_id", "name", "other_names", "acronyms", "types", "country", "city",
             "domains", "parent_ror", "parent_name", "parents", "related", "source", "kept", "keep_rule",
-            "category", "applied", "can_award_doctorate", "network", "oa_works", "oa_type", "eter_id"]
+            "category", "applied", "can_award_doctorate", "network", "oa_works", "oa_type", "eter_id",
+            "category_rule", "supervision_likely", "doctorate"]
+NEW_COLS = ["category_rule", "supervision_likely", "doctorate"]       # added in place to older databases
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS org (org_id TEXT PRIMARY KEY, ror_id TEXT, openalex_id TEXT, name TEXT,
     other_names TEXT, acronyms TEXT, types TEXT, country TEXT, city TEXT, domains TEXT, parent_ror TEXT,
     parent_name TEXT, parents TEXT, related TEXT, source TEXT, kept INTEGER, keep_rule TEXT, category TEXT,
-    applied INTEGER, can_award_doctorate TEXT, network TEXT, oa_works INTEGER, oa_type TEXT, eter_id TEXT);
+    applied INTEGER, can_award_doctorate TEXT, network TEXT, oa_works INTEGER, oa_type TEXT, eter_id TEXT,
+    category_rule TEXT, supervision_likely TEXT, doctorate TEXT);
 CREATE INDEX IF NOT EXISTS orgs_country ON org(country);
 CREATE INDEX IF NOT EXISTS orgs_ror ON org(ror_id);
 CREATE INDEX IF NOT EXISTS orgs_oa ON org(openalex_id);
@@ -185,7 +196,8 @@ RESEARCH_WORDS = [r"institut(?!ion)", r"istitut", r"instytut", r"research", r"fo
                   r"ricerca", r"investigaci", r"onderzoek", r"laborator", r"observator", r"sternwarte",
                   r"academy of sciences", r"akademie der wissenschaften", r"academie des sciences",
                   r"accademia nazionale", r"akademia nauk", r"science cent", r"wissenschaftszentrum",
-                  r"forskning", r"tutkimus", r"kutato", r"vyzkum", r"\bustav\b"]
+                  r"forskning", r"tutkimus", r"kutato", r"vyzkum", r"\bustav\b", r"\bstudies\b", r"natural history",
+                  r"naturkunde", r"naturhistorisch", r"biocent", r"laser zentrum"]
 HOSPITAL_ACADEMIC = [r"universit", r"\buni\b", r"uniklinik", r"academ", r"akadem", r"teaching", r"lehrkrankenhaus",
                      r"\bchu\b", r"hospitalier universitaire", r"hospitalo universitaire", r"\bumc\b",
                      r"medisch centrum", r"irccs", r"policlinico", r"ospedaliero universitari", r"charite",
@@ -221,6 +233,134 @@ RX_APPLIED = rx(APPLIED_WORDS)
 RX_HS_NOT = rx(HOCHSCHULE_NOT_APPLIED)
 RX_COMPANY_FORM = rx(COMPANY_RESEARCH_FORM)
 RX_LIST_HOSPITAL = rx(LIST_HOSPITAL)
+
+
+# ---------------------------------------------------------------- categories without a coverage target
+# Checked in this order for every row that is not a university or a hospital (category_rule names the rule).
+CENTRAL_BANK_WORDS = [r"central bank", r"\bnational ?bank\b", r"nationalbank", r"bundesbank", r"nederlandsche bank",
+                      r"banque de france", r"banque nationale", r"banca d.?italia", r"banco de espana", r"banco de portugal",
+                      r"riksbank", r"norges bank", r"suomen pankki", r"eesti pank", r"latvijas banka", r"lietuvos bankas",
+                      r"banka slovenije", r"narodowy bank", r"narodni banka", r"narodna banka", r"nemzeti bank",
+                      r"banca nationala", r"bank of (england|finland|greece|lithuania|latvia|estonia|slovenia|albania|"
+                      r"italy|spain|portugal|cyprus|malta)", r"bank for international settlements",
+                      r"single resolution board", r"european systemic risk board"]
+REGULATOR_WORDS = [r"finanzmarktaufsicht", r"finanzdienstleistungsaufsicht", r"\bbafin\b", r"\bfinma\b",
+                   r"financial (supervis|conduct authority|services authority|market authority)", r"prudential regulation",
+                   r"autorite des marches financiers", r"autorite de controle prudentiel", r"securities and (exchange|markets)",
+                   r"european (banking|securities and markets|insurance and occupational pensions) authority",
+                   r"\besma\b", r"\beiopa\b", r"competition (authority|commission|and markets)", r"kartellamt",
+                   r"bundesnetzagentur", r"\bofcom\b", r"\bofgem\b", r"regulatory authority", r"regulierungsbehorde",
+                   r"data protection (authority|commission)", r"autoriteit financiele markten", r"autoriteit consument"]
+INTL_WORDS = [r"united nations", r"intergovernmental", r"\bunesco\b", r"\bunido\b", r"\bunctad\b", r"\bunicef\b", r"\bunhcr\b", r"\bundp\b",
+              r"\bunep\b", r"world health organi", r"\bwho (regional|collaborating|europe)", r"international labou?r (organi|office)",
+              r"world intellectual property", r"\bwipo\b", r"\boecd\b", r"organi[sz]ation for economic co.?operation",
+              r"world bank", r"international monetary fund", r"world trade organi", r"european commission",
+              r"joint research cent", r"european parliament", r"council of the european union", r"council of europe",
+              r"eurostat", r"european investment (bank|fund)", r"european bank for reconstruction",
+              r"european (medicines|environment|food safety|chemicals|defence|space|maritime safety|aviation safety|"
+              r"labour) agency", r"european union agency", r"\bnato\b", r"\bosce\b", r"international atomic energy agency",
+              r"food and agriculture organi", r"world meteorological organi", r"international telecommunication union",
+              r"european patent office", r"european court", r"european ombudsman", r"european centre for disease",
+              r"\becdc\b", r"\befsa\b", r"\beurofound\b", r"\bcedefop\b", r"international organi[sz]ation for migration",
+              r"world food programme", r"international committee of the red cross", r"european training foundation",
+              r"european institute for gender equality", r"european union intellectual property"]
+# intergovernmental bodies whose main purpose is research and which host doctoral researchers
+INTL_RESEARCH_WORDS = [r"\bcern\b", r"european organi[sz]ation for nuclear research", r"european molecular biology",
+                       r"\bembl\b", r"european southern observatory", r"european synchrotron", r"\besrf\b",
+                       r"laue.langevin", r"european xfel", r"international institute for applied systems analysis",
+                       r"\biiasa\b", r"united nations university", r"international agency for research on cancer",
+                       r"european university institute", r"international centre for theoretical physics",
+                       r"european bioinformatics institute", r"joint institute for nuclear research", r"ihe delft",
+                       r"institute for water education"]
+# a foundation's legal form alone is weak evidence (Dutch research institutes are often a stichting)
+FOUNDATION_WORDS = [r"foundation", r"stiftung", r"fondation", r"fondazione", r"fundacion", r"fundacao", r"stichting"]
+FUNDER_WORDS = [r"forschungsgemeinschaft", r"\bfonds\b", r"\bfund\b", r"nationalfonds", r"research council",
+                r"science foundation", r"research foundation", r"forderung", r"funding", r"\btrust\b",
+                r"agence nationale de la recherche", r"innosuisse", r"\bnwo\b", r"organisatie voor wetenschappelijk onderzoek",
+                r"research and innovation", r"academy of finland", r"research agency", r"\bgrants?\b", r"\bfwf\b",
+                r"wissenschaftsfonds"]
+GOVERNMENT_WORDS = [r"\bministry\b", r"ministerium", r"\bministere\b", r"ministero", r"ministerio", r"\bministerie\b",
+                    r"ministerstvo", r"bundesamt\b", r"federal office", r"landesamt\b", r"statisti", r"\bcourt\b",
+                    r"parliament", r"bundestag", r"senatsverwaltung", r"city council", r"municipality", r"\bgemeente\b",
+                    r"stadtverwaltung", r"regional government", r"landesregierung", r"county council", r"\bpolice\b",
+                    r"polizei", r"ministry of defen", r"verteidigung", r"defen[cs]e (agency|staff|forces|procurement|"
+                    r"science|research|materiel|equipment)", r"armed forces", r"bundeswehr", r"\barmy\b", r"\bnavy\b",
+                    r"air force", r"militar"]
+
+
+def category_words(opts: dict) -> dict:
+    """The word rules, with any extra words from the setting category_words added."""
+    extra = opts.get("category_words") or {}
+    base = {"central bank or regulator": CENTRAL_BANK_WORDS + REGULATOR_WORDS,
+            "international organisation": INTL_WORDS, "international research body": INTL_RESEARCH_WORDS,
+            "funder": FUNDER_WORDS, "foundation": FOUNDATION_WORDS, "government body": GOVERNMENT_WORDS}
+    return {k: rx(v + extra.get(k, [])) for k, v in base.items()}
+
+
+def refine_category(cat: str, types: set, names: str, display: str, *, words: dict, research_name: bool,
+                    network: str, umbrella: str, ancestor_names: str, linked_uni: bool = False,
+                    oa_works: int = 0, research_display: bool = False) -> tuple[str, str]:
+    """Split the old 'research institute' and 'other' into the categories without a coverage target.
+    Returns (category, rule). Universities and hospitals keep their category."""
+    if cat in ("university", "hospital"):
+        return cat, ""
+    if umbrella:
+        return umbrella, "umbrella of a research network (its institutes are listed separately)"
+    if words["international research body"].search(names):
+        return "research institute", "intergovernmental research body (CERN, EMBL, IIASA, UNU ...)"
+    if words["central bank or regulator"].search(names):
+        return "central bank or regulator", "central bank or regulator (name)"
+    if words["international organisation"].search(names):
+        return "international organisation", "international organisation (name)"
+    if words["international organisation"].search(ancestor_names) and not ("facility" in types and research_name):
+        return "international organisation", "part of an international organisation (parent)"
+    if "funder" in types and not types & {"education", "facility", "healthcare"}:
+        if words["funder"].search(names) or not types - {"funder"}:
+            return "funder", "funder (ROR type funder and a funder name)"
+        if words["foundation"].search(names) and not research_display and oa_works < 500:
+            return "funder", "foundation of ROR type funder, without research words or many papers"
+    in_network = bool(network)
+    if words["government body"].search(names) and not in_network and not linked_uni \
+            and not ("facility" in types and research_name) and ("government" in types or not research_name):
+        return "government body", "ministry, office, statistics, defence or other authority (name)"
+    if cat == "research institute" and "government" in types and not research_name and "facility" not in types \
+            and not in_network and not linked_uni:
+        return "government body", "government type without research words (kept for its papers)"
+    if cat == "research institute" and not research_name and "facility" not in types and not in_network \
+            and not linked_uni and (words["funder"].search(names) or words["foundation"].search(names)):
+        return "other", "foundation without research words"
+    if cat == "research institute" and not research_name and "facility" not in types and not in_network \
+            and not linked_uni and not types & {"government"} and not RX_COMPANY_FORM.search(names):
+        return "other", "kept for its papers only: no research words, network or university link"
+    return cat, ""
+
+
+# Doctorate by law (checked 2 Dec 2026): in these countries universities award doctorates in their own right and
+# universities of applied sciences do not (they work with a partner university). Germany: some states give
+# research-strong departments of universities of applied sciences their own right (Hessen, Nordrhein-Westfalen via
+# the Promotionskolleg, Bayern, Berlin, Baden-Wuerttemberg via the Promotionsverband, Sachsen-Anhalt); this row-level
+# detail is not in a free source, so they stay "with a partner university" unless ETER says otherwise.
+DOCTORATE_LAW = {"DE", "AT", "CH", "NL", "BE", "FI", "DK"}
+
+
+def doctorate_of(country: str, names: str, applied: bool, eter_doc: str) -> str:
+    if eter_doc == "yes":
+        return "own right"
+    if country not in DOCTORATE_LAW:
+        return "unknown"
+    if "padagogische hochschule" in names:
+        return "own right" if country == "DE" else "with a partner university"
+    if applied:
+        return "with a partner university"
+    if re.search(r"univers", names) and eter_doc != "no":
+        return "own right"
+    return "unknown"
+
+
+UNI_HOSPITAL = rx([r"universit", r"uniklinik", r"university hospital", r"\bchu\b", r"hospitalier universitaire",
+                   r"hospitalo universitaire", r"\bumc\b", r"academisch", r"universitair", r"charite", r"karolinska",
+                   r"policlinico universitario", r"ospedaliero universitari", r"klinikum der", r"rechts der isar",
+                   r"medical university", r"medizinische universitat"])
 
 
 def is_applied(names_text: str, country: str) -> bool:
@@ -482,7 +622,8 @@ def settings(cfg: dict) -> dict:
     nets = []
     for n in opts.get("networks") or NETWORKS:
         if isinstance(n, dict) and n.get("name"):
-            nets.append({"name": str(n["name"]), "ror": str(n.get("ror") or ""), "pattern": str(n.get("pattern") or "")})
+            nets.append({"name": str(n["name"]), "ror": str(n.get("ror") or ""), "pattern": str(n.get("pattern") or ""),
+                         "umbrella": str(n.get("umbrella") or "")})
     lists = []
     for item in opts.get("check_lists") or []:
         if isinstance(item, dict) and item.get("file"):
@@ -506,7 +647,9 @@ def settings(cfg: dict) -> dict:
             "check_lists": lists,
             "add_missing": bool(opts.get("add_missing_from_lists", False)),
             "max_share": float(opts.get("max_share_of_daily_allowance", 0.4)),
-            "official_counts": opts.get("official_counts") or OFFICIAL_COUNTS}
+            "official_counts": opts.get("official_counts") or OFFICIAL_COUNTS,
+            "category_words": {str(k).strip().lower(): [str(w) for w in (v or [])]
+                               for k, v in (opts.get("category_words") or {}).items()}}
 
 
 def parse_list_arg(text: str) -> dict:
@@ -532,6 +675,11 @@ def connect(path: Path) -> sqlite3.Connection:
     old = conn.execute("SELECT 1 FROM sqlite_master WHERE name='orgs' AND type='table'").fetchone()
     if old:                                    # database of schema 1: rebuilt from the saved dump
         conn.executescript("DROP TABLE orgs; DROP TABLE IF EXISTS field_works; DROP TABLE IF EXISTS field_runs;")
+    have = [r[1] for r in conn.execute("PRAGMA table_info(org)")]
+    if have:
+        for col in NEW_COLS:
+            if col not in have:
+                conn.execute(f"ALTER TABLE org ADD COLUMN {col} TEXT DEFAULT ''")
     conn.executescript(SCHEMA)
     set_meta(conn, "schema", SCHEMA_VERSION)
     conn.commit()
@@ -747,7 +895,8 @@ def normalize(rec: dict) -> dict:
 
 def org_row(**kw) -> list:
     base = {c: "" for c in ORG_COLS}
-    base.update(kept=0, applied=0, oa_works=0, parents="[]", related="[]")
+    base.update(kept=0, applied=0, oa_works=0, parents="[]", related="[]", category_rule="", supervision_likely="",
+                doctorate="")
     base.update(kw)
     return [base[c] for c in ORG_COLS]
 
@@ -1100,21 +1249,48 @@ def _field(keys, *wanted, avoid=()):
     return None
 
 
+ETER_FIELDS: dict = {}          # the ETER columns the last read used (shown in the log and the audit)
+
+
+def _num(v) -> float | None:
+    try:
+        return float(str(v).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+
+
 def eter_records(rows) -> list[dict]:
     """ETER rows (API 'flattened' JSON objects or a downloaded table) -> one record per institution,
-    newest reference year. Column names are found by their words, so exports with other labels work."""
+    newest reference year. Column names are found by their words, so exports with other labels work.
+    Doctorate: an explicit right-to-award column, else the highest degree delivered (ISCED 8 = doctorate),
+    else doctoral students or graduates above 0 (counts) mean "yes"."""
     rows = [r for r in rows if isinstance(r, dict)]
     if not rows:
         return []
-    keys = list(rows[0].keys())
+    keys = list(dict.fromkeys(k for r in rows[:500] for k in r.keys()))
     f_id = _field(keys, "eterid", avoid=("year",)) or _field(keys, "eterid")
     f_name = _field(keys, "instname", avoid=("engl",)) or _field(keys, "institutionname", avoid=("english", "engl"))
     f_en = _field(keys, "instname", "engl") or _field(keys, "english", "name")
     f_cc = _field(keys, "country", avoid=("name",))
     f_cat = _field(keys, "catstand") or _field(keys, "category", "standard")
     f_web = _field(keys, "website") or _field(keys, "url")
-    f_doc = (_field(keys, "doctor") or _field(keys, "highdeg") or _field(keys, "highest", "degree"))
+    f_right = (_field(keys, "doctor", "right") or _field(keys, "doctor", "award") or _field(keys, "phd", "right")
+               or _field(keys, "doctor", "legal"))
+    f_high = _field(keys, "highdeg") or _field(keys, "highest", "degree")
+    norm = {k: re.sub(r"[^a-z0-9]", "", fold(k)) for k in keys}
+    if not f_right:             # a doctorate column whose values are yes/no is the right to award
+        for k in keys:
+            if ("doct" in norm[k] or "phd" in norm[k]) and k != f_high:
+                vals = [plain(str(r.get(k))) for r in rows[:500] if r.get(k) not in (None, "")]
+                if vals and sum(v in ("yes", "no", "0", "1", "true", "false") for v in vals) >= 0.9 * len(vals):
+                    f_right = k
+                    break
+    f_counts = [k for k in keys if "isced8" in norm[k] or ("doct" in norm[k] and k not in (f_right, f_high)
+                                                            and any(w in norm[k] for w in ("stud", "grad", "enrol", "entr")))]
     f_year = _field(keys, "refyear") or _field(keys, "reference", "year") or _field(keys, "year", avoid=("found",))
+    ETER_FIELDS.clear()
+    ETER_FIELDS.update({"id": f_id, "name": f_name, "country": f_cc, "category": f_cat, "doctorate right": f_right,
+                        "highest degree": f_high, "doctoral counts": ", ".join(f_counts[:4]) or None, "year": f_year})
     if not (f_id and (f_name or f_en)):
         return []
     best = {}
@@ -1126,16 +1302,25 @@ def eter_records(rows) -> list[dict]:
         if eid in best and best[eid]["year"] >= year:
             continue
         cat = plain(str(r.get(f_cat) or "")) if f_cat else ""
-        doc = plain(str(r.get(f_doc) or "")) if f_doc else ""
+        right = plain(str(r.get(f_right) or "")) if f_right else ""
+        high = plain(str(r.get(f_high) or "")) if f_high else ""
+        counts = [_num(r.get(k)) for k in f_counts]
+        if right in ("1", "yes", "true", "y"):
+            doc = "yes"
+        elif high and ("doctor" in high or re.search(r"(^|\D)8($|\D)", high)):
+            doc = "yes"
+        elif any(c is not None and c > 0 for c in counts):
+            doc = "yes"
+        elif right in ("0", "no", "false", "n") or re.match(r"^(isced )?[5-7]$", high):
+            doc = "no"
+        else:
+            doc = ""
         best[eid] = {"eter_id": eid, "country": str(r.get(f_cc) or "").strip().upper()[:2],
                      "name": str(r.get(f_name) or "") if f_name else "", "name_en": str(r.get(f_en) or "") if f_en else "",
                      "website": str(r.get(f_web) or "") if f_web else "",
                      "category": ("applied" if cat in ("2", "university of applied sciences") or "applied" in cat
                                   else "university" if cat in ("1", "university") else "other" if cat else ""),
-                     "doctorate": ("yes" if doc in ("1", "yes", "8", "isced 8", "isced8") or "doctor" in doc
-                                   or doc.endswith(" 8") else "no" if doc in ("0", "no") or re.match(r"^(isced )?[5-7]$", doc)
-                                   else ""),
-                     "year": year}
+                     "doctorate": doc, "year": year}
     return list(best.values())
 
 
@@ -1166,9 +1351,9 @@ def load_eter(conn, opts, cfg, log=print, session=None, offline=False) -> str:
         path = HERE / path
     if path and path.exists():
         records, source = eter_records(read_table(path)), f"file {path.name}"
-    elif opts["eter_download"] and not offline:
+    elif (opts["eter_download"] and not offline) or (db_folder(cfg) / "eter_heis.json").exists():
         cache = db_folder(cfg) / "eter_heis.json"
-        fresh = cache.exists() and (time.time() - cache.stat().st_mtime) < 90 * 86400
+        fresh = cache.exists() and (offline or (time.time() - cache.stat().st_mtime) < 90 * 86400)
         try:
             if not fresh:
                 site = Site(session or _session(cfg), log, base="https://eter-project.com")
@@ -1209,8 +1394,12 @@ def load_eter(conn, opts, cfg, log=print, session=None, offline=False) -> str:
         conn.executemany("INSERT OR REPLACE INTO eter VALUES (?,?,?,?,?,?,?,?,?)", rows)
         set_meta(conn, "eter_source", stamp)
     matched = sum(1 for r in rows if r[-1])
-    log(f"ETER: {len(rows)} institutions, {matched} matched to the database ({source})")
-    return f"{stamp}: {len(rows)} institutions, {matched} matched"
+    docs = Counter(r[6] or "empty" for r in rows)
+    used = "; ".join(f"{k}: {v}" for k, v in ETER_FIELDS.items() if v)
+    log(f"ETER: {len(rows)} institutions, {matched} matched to the database ({source}). Columns used: {used}. "
+        f"Doctorate: " + ", ".join(f"{k} {v}" for k, v in docs.most_common()))
+    return (f"{stamp}: {len(rows)} institutions, {matched} matched; doctorate "
+            + ", ".join(f"{k} {v}" for k, v in docs.most_common()) + f" (columns: {used})")
 
 
 # ---------------------------------------------------------------- keep rules, category, network
@@ -1228,11 +1417,13 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
     eter = {r["org_id"]: r for r in conn.execute("SELECT * FROM eter WHERE org_id != ''")}
     always = set(opts["types"])
     cond = opts["conditional"]
-    rx_research = rx(opts["research_words"])
+    rx_research = rx(opts["research_words"] + (opts.get("category_words") or {}).get("research institute", []))
     nets = opts["networks"]
     net_by_id = {n["ror"]: n["name"] for n in nets if n["ror"]}
     net_rx = [(n["name"], re.compile(n["pattern"])) for n in nets if n["pattern"]]
     edu = {r["org_id"] for r in rows if "education" in (r["types"] or "")}
+    umbrella_of = {n["ror"]: n.get("umbrella") or "" for n in nets if n["ror"]}
+    words = category_words(opts)
     min_oa, min_field = opts["min_openalex_works"], opts["min_field_works"]
     listed = {r["country"] for r in conn.execute("SELECT country FROM oa_list_runs WHERE complete=1")}
 
@@ -1264,6 +1455,8 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
             seen.add(cur)
 
     added: dict[str, Counter] = defaultdict(Counter)
+    moves: dict[str, Counter] = defaultdict(Counter)        # (country) -> (before -> after, rule) -> rows
+    changed = []                                            # rows whose category changed
     updates = []
     for r in rows:
         oid = r["org_id"]
@@ -1339,6 +1532,13 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
             category = "other"
         if oid in net_by_id.keys() and category == "other":
             category = "research institute"         # the umbrella of a research network
+        anc_names = fold(" ; ".join(by_id[a]["name"] or "" for a in anc))
+        linked_uni = [p for p in parent_ids(r) + json.loads(r["related"] or "[]") if p in edu]
+        category, cat_rule = refine_category(category, types, names, display, words=words,
+                                             research_name=research_name, network=network if is_net_member else "",
+                                             umbrella=umbrella_of.get(oid, ""), ancestor_names=anc_names,
+                                             linked_uni=bool(linked_uni), oa_works=oa_works,
+                                             research_display=bool(rx_research.search(display)))
         e = eter.get(oid)
         if category == "university":
             if e is not None and e["category"] in ("applied", "university"):
@@ -1347,16 +1547,41 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
                 applied = int(is_applied(names, r["country"]))
         else:
             applied = 0
-        doctorate = (e["doctorate"] if e is not None else "") or ""
+        eter_doc = (e["doctorate"] if e is not None else "") or ""
         eter_id = e["eter_id"] if e is not None else ""
+        doctorate = doctorate_of(r["country"], names, bool(applied), eter_doc) if category == "university" else ""
+        # could a doctoral researcher be supervised here? (research institutes and hospitals)
+        parent_uni = [p for p in parent_ids(r) if p in edu]
+        if category == "research institute":
+            if is_net_member or linked_uni or e is not None or "intergovernmental" in cat_rule:
+                supervision = "yes"
+            elif "company" in types and "facility" not in types:
+                supervision = "no"
+            else:
+                supervision = "unclear"
+        elif category == "hospital":
+            supervision = "yes" if (UNI_HOSPITAL.search(names) or parent_uni) else "unclear" if linked_uni else "no"
+        elif category == "university":
+            supervision = ""
+        else:
+            supervision = "no"
         if kept and not (types & always) and r["source"] != "list":
             added[r["country"]][rule.split(" (")[0] if rule.startswith("type") else rule] += 1
         if r["source"] == "OpenAlex" and kept:
             added[r["country"]]["rows only OpenAlex knows (kept)"] += 1
-        updates.append((kept, rule, category, applied, doctorate, network, eter_id, oid))
+        before = r["category"] or ""
+        if kept and before and before != category:
+            moves[r["country"]][(before, category, cat_rule or "keep and type rules")] += 1
+            changed.append({"country": r["country"], "org_id": oid, "name": r["name"], "before": before,
+                            "after": category, "rule": cat_rule or "keep and type rules", "field_works": field.get(oid, 0),
+                            "types": r["types"], "network": network})
+        updates.append((kept, rule, category, applied, eter_doc, network, eter_id, cat_rule, supervision, doctorate,
+                        oid))
     with conn:
         conn.executemany("UPDATE org SET kept=?, keep_rule=?, category=?, applied=?, can_award_doctorate=?, "
-                         "network=?, eter_id=? WHERE org_id=?", updates)
+                         "network=?, eter_id=?, category_rule=?, supervision_likely=?, doctorate=? WHERE org_id=?",
+                         updates)
+    classify.moves, classify.changed = moves, changed
     return added
 
 
@@ -1570,17 +1795,19 @@ def country_report(conn, countries, tkey, rank_categories=None):
 
 
 def export(report, path: Path, notes: list[str], rules=None, merges=None, checks=None, counts=None,
-           left_out=None) -> Path:
+           left_out=None, catinfo=None) -> Path:
     book = Workbook()
     inst = book.active
     inst.title = "Institutions"
     _row(inst, ["Country", "Rank in country", "Institution", "Category", "Applied sciences", "Can award doctorate",
                 "Network", "Parent organisation", "City", "Domain", "Field works", "OpenAlex works", "Type",
-                "Source", "Why kept", "Other names", "Acronyms", "ROR", "OpenAlex"], bold=True)
+                "Source", "Why kept", "Other names", "Acronyms", "ROR", "OpenAlex", "Supervision likely",
+                "Doctorate", "Category rule"], bold=True)
     summary = book.create_sheet("Countries")
     _row(summary, ["Country", "Institutions kept", "Universities", "of them applied sciences", "Research institutes",
                    "Hospitals", "Other", "With field works", "Field works (sum)", "Top institution", "Field data",
-                   "OpenAlex pages read", "OpenAlex institutions"], bold=True)
+                   "OpenAlex pages read", "OpenAlex institutions", "Funders", "Government bodies",
+                   "Central banks or regulators", "International organisations"], bold=True)
     for c in report:
         for r in c["rows"]:
             oa = (r.get("openalex_ids") or "").split(",")[0]
@@ -1589,13 +1816,36 @@ def export(report, path: Path, notes: list[str], rules=None, merges=None, checks
                         r["can_award_doctorate"], r["network"], r["parent_name"], r["city"],
                         ", ".join((r["domains"] or "").split()), r["works"], r["oa_works"] or None, r["types"],
                         r["source"], r["keep_rule"], r["other_names"], r["acronyms"], ror,
-                        f"https://openalex.org/{oa}" if oa else ""])
+                        f"https://openalex.org/{oa}" if oa else "", r.get("supervision_likely") or "",
+                        r.get("doctorate") or "", r.get("category_rule") or ""])
         cats = c["cats"]
         _row(summary, [c["country"], len(c["rows"]), cats.get("university", 0), c["applied"],
                        cats.get("research institute", 0), cats.get("hospital", 0), cats.get("other", 0),
-                       c["with_works"], c["works"], c["top"], c["status"], c["pages"], c["openalex"]])
-    sheets = [(inst, [9, 10, 55, 18, 10, 12, 28, 40, 18, 28, 11, 11, 22, 16, 40, 45, 14, 30, 32]),
-              (summary, [9, 12, 12, 14, 14, 10, 8, 14, 14, 55, 16, 14, 18])]
+                       c["with_works"], c["works"], c["top"], c["status"], c["pages"], c["openalex"],
+                       cats.get("funder", 0), cats.get("government body", 0), cats.get("central bank or regulator", 0),
+                       cats.get("international organisation", 0)])
+    sheets = [(inst, [9, 10, 55, 18, 10, 12, 28, 40, 18, 28, 11, 11, 22, 16, 40, 45, 14, 30, 32, 12, 22, 45]),
+              (summary, [9, 12, 12, 14, 14, 10, 8, 14, 14, 55, 16, 14, 18, 10, 12, 14, 14])]
+    if catinfo and (catinfo["changed"] or catinfo["moves"]):
+        sh = book.create_sheet("Category changes")
+        _row(sh, ["Country", "Category", "Rows before", "Rows after", "Change"], bold=True)
+        for cc in catinfo["countries"]:
+            for cat in CATEGORIES:
+                b, a = catinfo["before"].get((cc, cat), 0), catinfo["after"].get((cc, cat), 0)
+                if a or b:
+                    _row(sh, [cc, cat, b, a, a - b])
+        _row(sh, [])
+        _row(sh, ["Country", "From", "To", "Rule", "Rows"], bold=True)
+        for cc in catinfo["countries"]:
+            for (b, a, rule), n in catinfo["moves"].get(cc, Counter()).most_common():
+                _row(sh, [cc, b, a, rule, n])
+        _row(sh, [])
+        _row(sh, ["Country", "Institution", "Field works", "Before", "After", "Rule", "Type", "Network"], bold=True)
+        for c in catinfo["changed"]:
+            if c["country"] in catinfo["countries"]:
+                _row(sh, [c["country"], c["name"], c["field_works"], c["before"], c["after"], c["rule"], c["types"],
+                          c["network"]])
+        sheets.append((sh, [9, 55, 14, 22, 26, 60, 22, 30]))
     if rules is not None:
         sh = book.create_sheet("Rules")
         _row(sh, ["Country", "Rule", "Rows kept by this rule (beyond the always-kept types)"], bold=True)
@@ -1654,10 +1904,35 @@ def summary_text(report, notes, top=10) -> str:
         cats = c["cats"]
         lines.append(f"{c['country']}: {len(c['rows'])} institutions ({cats.get('university', 0)} universities, "
                      f"{c['applied']} of them applied sciences; {cats.get('research institute', 0)} research "
-                     f"institutes; {cats.get('hospital', 0)} hospitals; {cats.get('other', 0)} other), "
+                     f"institutes; {cats.get('hospital', 0)} hospitals; {cats.get('funder', 0)} funders; "
+                     f"{cats.get('government body', 0)} government bodies; {cats.get('central bank or regulator', 0)} "
+                     f"central banks or regulators; {cats.get('international organisation', 0)} international "
+                     f"organisations; {cats.get('other', 0)} other), "
                      f"{c['with_works']} with field works, {c['works']} field works in total ({c['status']})")
         for r in [r for r in c["rows"] if r["rank"]][:top]:
             lines.append(f"  {r['rank']:>2}. {r['name']} [{r['category']}] {r['works']}")
+    return "\n".join(lines) + "\n"
+
+
+def category_text(before, after, moves, changed, countries, top=30) -> str:
+    """Category counts before and after this run's rules, the moves, and the largest changed rows."""
+    if not changed and not any(moves.values()):
+        return ""
+    lines = ["Categories before -> after this run (kept rows):"]
+    for cc in countries:
+        parts = [f"{cat} {before.get((cc, cat), 0)}->{after.get((cc, cat), 0)}" for cat in CATEGORIES
+                 if before.get((cc, cat), 0) or after.get((cc, cat), 0)]
+        if parts:
+            lines.append(f"  {cc}: " + "; ".join(parts))
+    lines += ["", "Moves (rule: rows):"]
+    for cc in countries:
+        for (b, a, rule), n in moves.get(cc, Counter()).most_common():
+            lines.append(f"  {cc}: {b} -> {a} [{rule}]: {n}")
+    rows = [c for c in changed if c["country"] in countries][:top]
+    lines += ["", f"The {len(rows)} largest changed rows by field works:"]
+    for c in rows:
+        lines.append(f"  {c['country']} {c['name']} ({c['field_works']} field works): {c['before']} -> {c['after']}"
+                     f" [{c['rule']}]")
     return "\n".join(lines) + "\n"
 
 
@@ -1728,6 +2003,8 @@ def main(argv=None, session=None, http=None) -> int:
                     help="CC=file.xlsx or file.csv: check these names against the database (repeatable)")
     ap.add_argument("--add-missing", action="store_true", help="add names from check lists that are missing")
     ap.add_argument("--eter-file", help="an ETER export (CSV or Excel) to use for applied sciences and doctorates")
+    ap.add_argument("--reclassify", action="store_true",
+                    help="no web at all: apply the keep and category rules again to the stored data and export")
     ap.add_argument("--top-list", type=int, default=10, help="institutions per country in the summary text")
     ap.add_argument("--append-summary", help="also append the summary and the audit to this text file")
     args = ap.parse_args(argv)
@@ -1744,30 +2021,45 @@ def main(argv=None, session=None, http=None) -> int:
         countries = codes(args.countries) or opts["countries"]
         topics = [t.strip() for t in args.topics.split(",") if t.strip()] if args.topics else list(cfg["topic_ids"])
         tkey = topic_key(topics, cfg)
+        if args.reclassify:
+            args.offline = args.no_download = True
+            if not db_path(cfg).exists():
+                raise RuntimeError("No institution database yet: run build_institution_db.bat first.")
         conn = connect(db_path(cfg))
-        dump_status = update_orgs(conn, cfg, opts, log, dump=args.dump,
-                                  download=not (args.no_download or args.offline), session=session)
+        dump_status = ("kept (rules applied again to the stored data)" if args.reclassify else
+                       update_orgs(conn, cfg, opts, log, dump=args.dump,
+                                   download=not (args.no_download or args.offline), session=session))
         http = http or Http(cfg["cache_dir"], user_agent(cfg), cache_days=float(cfg.get("cache_days", 30)),
                             offline=args.offline, log=log)
         guard = Guard(http, opts["max_share"])
         key = (cfg.get("openalex_api_key") or "").strip() or None
         stopped = ""
-        if opts["openalex_institutions"]:
+        merges = {}
+        if args.reclassify:
+            log("Reclassify: no web requests; the keep and category rules run again on the stored data.")
+        elif opts["openalex_institutions"]:
             log(f"Reading OpenAlex institutions for {len(countries)} countries")
             try:
                 list_openalex(conn, http, key, countries, opts["max_pages"], log, guard, args.refresh)
             except BudgetExhausted as exc:
                 stopped = "institution list"
                 log(f"OpenAlex stopped while listing institutions ({exc}); the rest continues from what was read.")
-        merges = merge_openalex(conn, countries, log)
-        if topics and not stopped:
+        if not args.reclassify:
+            merges = merge_openalex(conn, countries, log)
+        if args.reclassify:
+            pass
+        elif topics and not stopped:
             res = field_activity(conn, cfg, http, countries, topics, log, opts["max_pages"], args.refresh, guard)
             stopped = res["stopped"]
         elif not topics:
             log("No OpenAlex topics configured: the export lists institutions without field works.")
         eter_status = load_eter(conn, opts, cfg, log, session=session,
                                 offline=args.offline or args.no_download)
+        cat_q = "SELECT country, category, COUNT(*) AS n FROM org WHERE kept=1 GROUP BY country, category"
+        before = Counter({(r["country"], r["category"] or ""): r["n"] for r in conn.execute(cat_q)})
         rules = classify(conn, opts, tkey, log)
+        after = Counter({(r["country"], r["category"] or ""): r["n"] for r in conn.execute(cat_q)})
+        moves, changed = classify.moves, sorted(classify.changed, key=lambda c: (-c["field_works"], c["name"]))
         checks = check_lists(conn, opts["check_lists"], add_missing, log)
         counts = official_counts(conn, opts["official_counts"], opts["networks"])
         report = country_report(conn, countries, tkey, opts["rank_categories"])
@@ -1805,10 +2097,12 @@ def main(argv=None, session=None, http=None) -> int:
                  "check list)."]
         suffix = ("_" + "-".join(topics) if args.topics else "") + ("_" + "-".join(countries) if args.countries else "")
         out = export(report, Path(cfg["output_dir"]) / f"Institutions_Europe_{date.today():%Y-%m-%d}{suffix}.xlsx",
-                     notes, rules, merges, checks, counts, left_out)
+                     notes, rules, merges, checks, counts, left_out,
+                     catinfo={"before": before, "after": after, "moves": moves, "changed": changed,
+                           "countries": countries})
         text = summary_text(report, notes + [f"Workbook: {out.name}"], args.top_list)
         out.with_name(out.stem + "_summary.txt").write_text(text, encoding="utf-8")
-        audit = audit_text(rules, merges, checks, counts)
+        audit = audit_text(rules, merges, checks, counts) + category_text(before, after, moves, changed, countries)
         out.with_name(out.stem + "_audit.txt").write_text(audit, encoding="utf-8")
         if args.append_summary:
             with open(args.append_summary, "a", encoding="utf-8") as fh:

@@ -172,8 +172,14 @@ institution_search:
   # Second source: every institution OpenAlex lists per country, joined to ROR by ROR ID, else by website
   # or exact name. Institutions only OpenAlex knows are added (source "OpenAlex").
   openalex_institutions: true
-  # Categories that get a rank and are searched: university, research institute, hospital, other.
+  # Categories that get a rank and are searched: university, research institute, hospital. The others get no
+  # coverage target: funder, government body, central bank or regulator, international organisation, other.
   rank_categories: [university, research institute, hospital]
+  # Extra words for the category rules, added to the built-in ones (lower case, accents removed), for example
+  # category_words: {"central bank or regulator": ["kommunalbank"], "research institute": ["denkfabrik"]}
+  # Keys: research institute, funder, foundation, government body, central bank or regulator,
+  # international organisation, international research body.
+  category_words: {}
   # ETER (European Tertiary Education Register) for "applied sciences" and "can award doctorate": an
   # export you downloaded from https://www.eter-project.com (CSV or Excel), or its public API.
   eter_file: ""

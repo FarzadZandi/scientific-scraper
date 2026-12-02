@@ -209,6 +209,25 @@ def test_build_rank_export():
             assert kept["Fraunhofer Institute for Industrial Engineering"][0] == "research institute"
             assert "Muster Consulting GmbH" in left and "Kreisklinik Musterstadt" in left
             assert left["Deutsche Forschungsförderung Stiftung"].endswith("is not kept")      # funders never
+            # categories without a coverage target, the rule that set them, and who could supervise a doctorate
+            assert kept["Deutsche Bundesbank"] == ("central bank or regulator", "at least 100 OpenAlex works")
+            assert kept["Joint Research Centre"][0] == "international organisation"
+            assert kept["Swiss National Science Foundation"][0] == "funder"
+            assert kept["Federal Statistical Office"][0] == "government body"
+            assert kept["Fraunhofer-Gesellschaft"][0] == "funder"                         # umbrella of a network
+            assert kept["Bernstein Center for Computational Neuroscience Munich"][0] == "research institute"
+            sup = {r["name"]: r["supervision_likely"] for r in conn.execute("SELECT * FROM org WHERE kept=1")}
+            assert sup["Fraunhofer Institute for Industrial Engineering"] == "yes"            # network
+            assert sup["Bernstein Center for Computational Neuroscience Munich"] == "yes"     # university link
+            assert sup["IFH Köln"] == "unclear" and sup["Zukunftsrat Hamburg gGmbH"] == "no"   # company form
+            assert sup["Klinikum rechts der Isar"] == "yes" and sup["The Christie NHS Foundation Trust"] == "no"
+            assert sup["Deutsche Bundesbank"] == "no" and sup["Technical University of Munich"] == ""
+            doc = {r["name"]: r["doctorate"] for r in conn.execute("SELECT * FROM org WHERE kept=1")}
+            assert doc["Technical University of Munich"] == "own right"
+            assert doc["Coburg University of Applied Sciences"] == "with a partner university"
+            assert doc["Zurich University of Applied Sciences"] == "with a partner university"
+            assert doc["University of Manchester"] == "unknown" and doc["IFH Köln"] == ""      # GB: no country rule
+            assert org(conn, "Deutsche Bundesbank")["category_rule"] == "central bank or regulator (name)"
             # OpenAlex as second source: joined by ROR ID, by name, and added
             coburg = org(conn, "Coburg University of Applied Sciences")
             assert coburg["openalex_id"] == "I190000010" and coburg["source"] == "ROR + OpenAlex"
@@ -240,11 +259,13 @@ def test_build_rank_export():
             rows = list(book["Institutions"].iter_rows(min_row=2, values_only=True))
             assert rows[0][:4] == ("DE", 1, "Klinikum rechts der Isar", "hospital")
             tum = next(r for r in rows if r[2] == "Technical University of Munich")
+            assert tum[19:22] == (None, "own right", None)              # supervision (universities: empty), doctorate
             assert tum[1] == 2 and tum[10] == 240 and tum[13] == "ROR + OpenAlex"
             assert tum[17] == "https://ror.org/02kkvpp62" and tum[18] == "https://openalex.org/I62916508"
             countries = {r[0]: r for r in book["Countries"].iter_rows(min_row=2, values_only=True)}
             assert countries["AT"][9] == "University of Vienna" and countries["DE"][10] == "Complete"
             assert countries["NO"][7] == 0 and countries["DE"][3] == 1          # Coburg: applied sciences
+            assert countries["DE"][13:17] == (1, 1, 1, 1)     # funder, government body, central bank, international
             rules = {(r[0], r[1]): r[2] for r in book["Rules"].iter_rows(min_row=2, values_only=True) if r[0]}
             assert rules[("DE", "research words in the name")] == 2
             assert rules[("GB", "at least 100 OpenAlex works")] == 1
@@ -259,6 +280,25 @@ def test_build_rank_export():
             assert "ETER: not used (robots.txt" in summary
             audit = next(out.glob("Institutions_Europe_*_audit.txt")).read_text(encoding="utf-8")
             assert "DE: " in audit and "Official counts:" in audit
+
+            # reclassify: no web at all; a stored category that the rules now change is listed with its rule
+            conn = idb.connect(idb.db_path(cfg))
+            conn.execute("UPDATE org SET category='research institute' WHERE name='Deutsche Bundesbank'")
+            conn.commit()
+            conn.close()
+            quiet = FakeHttp()
+            assert idb.main(["--config", str(cfg_path), "--reclassify", "--countries", "DE"], http=quiet) == 0
+            assert quiet.calls == []
+            changes = next(out.glob("Institutions_Europe_*_DE.xlsx"))
+            book = load_workbook(changes)
+            ch = [r[:5] for r in book["Category changes"].iter_rows(values_only=True)]
+            assert next(r for r in ch if r[:2] == ("DE", "research institute"))[4] == -1
+            assert ("DE", "central bank or regulator", 0, 1, 1) in ch
+            assert any(r[1] == "Deutsche Bundesbank" and r[4] == "central bank or regulator" for r in ch)
+            assert ("DE", "research institute", "central bank or regulator", "central bank or regulator (name)", 1) in ch
+            book.close()
+            audit = changes.with_name(changes.stem + "_audit.txt").read_text(encoding="utf-8")
+            assert "DE Deutsche Bundesbank (0 field works): research institute -> central bank or regulator" in audit
 
             # second run: same dump on Zenodo, so nothing is downloaded again
             session2 = FakeSession(body)
@@ -289,6 +329,46 @@ def test_build_rank_export():
             assert idb.ranked({**cfg, "topic_ids": ["T99999"]}, "DE") is None     # other topics: fallback
         finally:
             idb.time.sleep = orig_sleep
+
+
+def test_category_rules():
+    words = idb.category_words({})
+    def cat(name, types, cat0="research institute", **kw):
+        n = idb.fold(name)
+        args = dict(words=words, research_name=bool(idb.rx(idb.RESEARCH_WORDS).search(n)), network="", umbrella="",
+                    ancestor_names="")
+        args.update(kw)
+        return idb.refine_category(cat0, set(types), n, n, **args)[0]
+    assert cat("European Central Bank", ["government", "funder"]) == "central bank or regulator"
+    assert cat("Oesterreichische Nationalbank", ["other", "funder"]) == "central bank or regulator"
+    assert cat("World Health Organization", ["government", "funder"]) == "international organisation"
+    assert cat("International Labour Organization", ["government"]) == "international organisation"
+    assert cat("European Organization for Nuclear Research", ["facility"]) == "research institute"   # CERN
+    assert cat("JRC unit", ["government"], ancestor_names="european commission") == "international organisation"
+    assert cat("Deutsche Forschungsgemeinschaft", ["funder", "nonprofit"]) == "funder"
+    assert cat("Netherlands Organisation for Applied Scientific Research ; Nederlandse Organisatie voor Toegepast "
+               "Natuurwetenschappelijk Onderzoek", ["government", "funder"]) == "research institute"     # TNO
+    assert cat("Stichting Sanquin Bloedvoorziening", ["funder", "nonprofit"], oa_works=4000) != "funder"
+    assert cat("Centraal Bureau voor de Statistiek", ["government"], cat0="other") == "government body"
+    assert cat("Ministry of Defence", ["government"]) == "government body"
+    assert cat("Seminar for Statistics", ["facility"], linked_uni=True) == "research institute"
+    assert cat("Union Bank of Switzerland", ["funder", "other"]) == "other"        # kept for its papers only
+    assert cat("Leibniz Association", ["funder", "government"], umbrella="funder") == "funder"
+    assert cat("Universität Mannheim", ["education"], cat0="university") == "university"
+    assert idb.doctorate_of("NL", "hogeschool utrecht", True, "") == "with a partner university"
+    assert idb.doctorate_of("DE", "universitat mannheim", False, "") == "own right"
+    assert idb.doctorate_of("DE", "padagogische hochschule freiburg", False, "") == "own right"
+    assert idb.doctorate_of("CH", "padagogische hochschule zurich", False, "") == "with a partner university"
+    assert idb.doctorate_of("FR", "universite de lyon", False, "") == "unknown"
+    assert idb.doctorate_of("FR", "x", False, "yes") == "own right"
+    recs = idb.eter_records([{"BAS.ETERID.v": "DE1", "BAS.INSTNAME.v": "Uni", "BAS.COUNTRY.v": "DE",
+                              "BAS.DOCTORATE.v": "Yes", "STUD.ISCED8.v": "m"},
+                             {"BAS.ETERID.v": "DE2", "BAS.INSTNAME.v": "FH", "BAS.COUNTRY.v": "DE",
+                              "BAS.DOCTORATE.v": "No", "STUD.ISCED8.v": "0"},
+                             {"BAS.ETERID.v": "DE3", "BAS.INSTNAME.v": "Uni 3", "BAS.COUNTRY.v": "DE",
+                              "BAS.DOCTORATE.v": "", "STUD.ISCED8.v": "120"}])
+    assert [r["doctorate"] for r in recs] == ["yes", "no", "yes"]
+    assert idb.ETER_FIELDS["doctorate right"] == "BAS.DOCTORATE.v"
 
 
 def test_without_key_and_manual_dump():
@@ -401,6 +481,7 @@ if __name__ == "__main__":
     test_parser_and_robots()
     test_names_and_matcher()
     test_build_rank_export()
+    test_category_rules()
     test_without_key_and_manual_dump()
     test_share_limit()
     test_check_lists_and_eter()
