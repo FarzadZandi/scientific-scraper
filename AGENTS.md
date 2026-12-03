@@ -58,11 +58,11 @@ the public templates. The original owner's profile, if present, stays local.
    an existing adapter fits.
 7. Run the tests before you hand anything back (`run_tests.bat`, or `python tests/run_all.py` with the
    requirements installed). Add a test with every fix. Tests stay offline: web traffic is faked.
-8. For anything written for the owner: plain, short English. No e-mail automation: his Gmail is never
-   used, and Outlook only with his explicit consent each time. Results are files he can open (Excel, .md).
-   Job-alert e-mails that a user saves as files (.eml or .msg) into the tool's alert folder may be read
-   for title, institution, country, deadline and link. The tool never opens a mailbox and never keeps
-   sender or recipient addresses. (Owner's decision, 4 Dec 2026.)
+8. For anything written for the owner: plain, short English. No e-mail anywhere in the tools: they never
+   open a mailbox and never read e-mails or saved e-mail files, job alerts included. His Gmail and Outlook
+   are never used. Everything works inside the app. For job sites that cannot be read automatically, the
+   user pastes or saves the page (its HTML) and the app reads that. Results are files he can open
+   (Excel, .md). (Owner's decision, 4 Dec 2026.)
 9. After each major change, test, commit, push to GitHub and rebuild the ZIP from the commit with
    `build_zip.bat`. Keep personal settings, keys, contacts, drafts and outputs out of both.
    When the work is split across chats, workers commit locally only. The coordinating chat (HQ)
