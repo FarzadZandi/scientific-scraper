@@ -44,6 +44,7 @@ class Topic:
     why: str = ""
     use: bool = True
     tier: str = ""               # tier under `topic_weights` ("" when the settings have no tiers)
+    theme: str = ""              # topic group: the OpenAlex subfield (field expansion), "" for saved topics
 
 
 @dataclass
@@ -101,7 +102,7 @@ def topics_from_result(res: dict, previous: list[Topic]) -> list[Topic]:
             else:
                 group = fe.ADJACENT_GROUP if tier == "adjacent" else fe.SUBFIELD_GROUP
             out.append(Topic(t["id"], t.get("name") or "", tier, float(t.get("weight") or 0.0), group,
-                             t.get("why") or "", True, tier))
+                             t.get("why") or "", True, tier, t.get("theme") or t.get("subfield") or ""))
     for p in previous:
         if p.id in seen:
             continue
@@ -148,6 +149,24 @@ def toggle(topics: list[Topic], tid: str) -> bool | None:
 def toggle_section(topics: list[Topic], section: str) -> bool:
     """Switch a whole section: off when any topic in it is used, else on."""
     members = [t for t in topics if t.section == section]
+    on = not any(t.use for t in members)
+    for t in members:
+        t.use = on
+    return on
+
+
+def themes(topics: list[Topic], section: str) -> list[str]:
+    """The topic groups of a section, biggest first ("" = topics without a group)."""
+    count = {}
+    for t in topics:
+        if t.section == section:
+            count[t.theme] = count.get(t.theme, 0) + 1
+    return sorted(count, key=lambda k: (k == "", -count[k], k))
+
+
+def toggle_theme(topics: list[Topic], section: str, theme: str) -> bool:
+    """Switch a whole topic group of a section: off when any topic in it is used, else on."""
+    members = [t for t in topics if t.section == section and t.theme == theme]
     on = not any(t.use for t in members)
     for t in members:
         t.use = on

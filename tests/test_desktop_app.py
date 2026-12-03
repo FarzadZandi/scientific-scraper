@@ -789,6 +789,25 @@ def test_window():
     print("window check passed")
 
 
+
+def test_topic_groups():
+    """A build's topics carry their OpenAlex subfield as a group; a whole group can be left out before saving."""
+    res = {"core": [{"id": "T1", "name": "Pharmacy and Medical Practices", "weight": 1.0, "group": "pharmacy",
+                     "theme": "Pharmacy"},
+                    {"id": "T2", "name": "Medication Adherence", "weight": 0.8, "group": "pharmacy", "theme": "Pharmacy"},
+                    {"id": "T3", "name": "Advanced Drug Delivery Systems", "weight": 0.7, "group": "pharmacology",
+                     "theme": "Pharmaceutical Science"}],
+           "adjacent": [{"id": "T4", "name": "Receptor Mechanisms", "weight": 0.6, "subfield": "Molecular Biology"}],
+           "subfield": []}
+    topics = field.topics_from_result(res, [])
+    assert field.themes(topics, "core") == ["Pharmacy", "Pharmaceutical Science"]
+    assert {t.id: t.theme for t in topics}["T4"] == "Molecular Biology"
+    assert field.toggle_theme(topics, "core", "Pharmacy") is False
+    kept = field.filtered_result(res, topics)
+    assert [t["id"] for t in kept["core"]] == ["T3"] and kept["adjacent"]
+    assert field.toggle_theme(topics, "core", "Pharmacy") is True
+    print("topic groups OK")
+
 if __name__ == "__main__":
     test_helpers()
     test_settings()
@@ -801,3 +820,4 @@ if __name__ == "__main__":
     test_complete_the_list()
     test_window()
     print("Desktop app: settings, field building, translations, results and the allowance passed.")
+    test_topic_groups()

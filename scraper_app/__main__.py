@@ -350,7 +350,8 @@ class App:
         self.topic_tree.bind("<Button-1>", self.topic_click)
         self.topic_tree.bind("<space>", self.topic_key)
         frame.pack(fill="x")
-        label(box, "☑ = used in the search. Click a group to switch all its topics. Weights run from 1 (the centre of your "
+        label(box, "☑ = used in the search. Topics are grouped by OpenAlex subfield: click a group to leave out all its "
+                   "topics (for example pharmacy practice when you look for pharmaceutical scientists). Weights run from 1 (the centre of your "
                    "field) to 0.5: every topic finds people, but topics with low weights count less in the Supervisor score.",
               size=9, color=MUTED, wraplength=WRAP).pack(anchor="w", pady=(4, 0))
         label(box, "", size=10, textvariable=self.journal_note, wraplength=WRAP).pack(anchor="w", pady=(2, 0))
@@ -550,9 +551,17 @@ class App:
             sid = "section:" + section
             tree.insert("", "end", iid=sid, text=self.section_text(section), values=("", field.SECTIONS[section][1]),
                         open=opened.get(sid, True), tags=("section",))
-            for t in members:
-                tree.insert(sid, "end", iid="topic:" + t.id, text=f"{'☑' if t.use else '☐'}  {t.name or t.id}",
-                            values=self.topic_values(t), tags=() if t.use else ("off",))
+            groups = field.themes(self.topics, section)
+            for theme in groups:
+                parent = sid
+                if theme and (len(groups) > 1 or len(members) > 3):
+                    parent = self.theme_iid(section, theme)
+                    tree.insert(sid, "end", iid=parent, text=self.theme_text(section, theme), values=("", ""),
+                                open=opened.get(parent, True), tags=("section",))
+                for t in members:
+                    if t.theme == theme:
+                        tree.insert(parent, "end", iid="topic:" + t.id, text=f"{'☑' if t.use else '☐'}  {t.name or t.id}",
+                                    values=self.topic_values(t), tags=() if t.use else ("off",))
         if not self.topics:
             tree.insert("", "end", iid="empty", text="No topics yet: build your field above.", tags=("off",))
         rows = len(tree.get_children("")) + sum(len(tree.get_children(item)) for item in tree.get_children(""))
@@ -560,10 +569,21 @@ class App:
         tree.yview_moveto(top)
         self.details_button.config(state="normal" if self.field_details else "disabled")
 
+    @staticmethod
+    def theme_iid(section, theme):
+        return f"theme:{section}|{theme}"
+
+    def theme_text(self, section, theme):
+        members = [t for t in self.topics if t.section == section and t.theme == theme]
+        return f"{theme} ({sum(t.use for t in members)} of {len(members)} used)"
+
     def update_topic(self, t):
         item = "topic:" + t.id
         if self.topic_tree.exists(item):
             self.topic_tree.item(item, text=f"{'☑' if t.use else '☐'}  {t.name or t.id}", tags=() if t.use else ("off",))
+        tid = self.theme_iid(t.section, t.theme)
+        if t.theme and self.topic_tree.exists(tid):
+            self.topic_tree.item(tid, text=self.theme_text(t.section, t.theme))
         sid = "section:" + t.section
         if self.topic_tree.exists(sid):
             self.topic_tree.item(sid, text=self.section_text(t.section))
@@ -574,6 +594,12 @@ class App:
             field.toggle_section(self.topics, section)
             for t in self.topics:
                 if t.section == section:
+                    self.update_topic(t)
+        elif item.startswith("theme:"):
+            section, theme = item.split(":", 1)[1].split("|", 1)
+            field.toggle_theme(self.topics, section, theme)
+            for t in self.topics:
+                if t.section == section and t.theme == theme:
                     self.update_topic(t)
         elif item.startswith("topic:"):
             tid = item.split(":", 1)[1]
