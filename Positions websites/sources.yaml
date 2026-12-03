@@ -175,8 +175,12 @@ sources:
   country: Europe (all)
   type: Public employment services of all EU/EEA countries
   url: https://eures.europa.eu/
+  access: >-
+    No documented public API for job seekers' tools; the portal's search runs on an internal service. Most of
+    its ads come from national employment services, some of whose terms forbid robots (Bundesagentur).
   adapter: link_only
-  verified: "Not yet checked"
+  why_not: no documented public API
+  verified: "2026-12-03: EURES pages and data-protection terms read; no open API documented"
 
 - id: linkedin_jobs
   name: LinkedIn Jobs
@@ -596,13 +600,13 @@ sources:
   name: University of Copenhagen PhD positions
   country: Denmark
   type: University job portal
-  url: https://employment.ku.dk/phd/
+  url: https://jobportal.ku.dk/phd/
   search_url: "https://jobnet.dk/find-job?searchString=ku"
   coverage: All PhD vacancies at the University of Copenhagen
   access: The page no longer lists vacancies; it sends readers to Jobnet.dk. The job agent sends e-mail alerts.
   adapter: link_only
   why_not: no vacancy list on the page any more
-  verified: "2026-11-29: page checked in a browser; the old ?get_rss=1 address returns the plain page"
+  verified: "2026-12-03: jobportal.ku.dk/phd/?get_rss=1 and the scientific-positions feed return the HTML page"
 
 - id: jobindex_research
   name: Jobindex (research and teaching category)
@@ -707,8 +711,13 @@ sources:
   type: Public employment service
   url: https://arbeidsplassen.nav.no/stillinger
   search_url: "https://arbeidsplassen.nav.no/stillinger?q={query}"
+  access: >-
+    NAV's job feed API is free for anyone, but needs a token (the public one is meant for experiments; a steady
+    one needs an e-mail registration) and is a change log that must be read from the start. Jobbnorge already
+    carries the Norwegian university and institute ads.
   adapter: link_only
-  verified: "Not yet checked"
+  why_not: API needs a registered token; Jobbnorge covers the academic ads
+  verified: "2026-12-03: NAV feed documentation and API terms read (navikt.github.io/pam-stilling-feed)"
 
 - id: finn_jobb
   name: FINN jobb
@@ -750,8 +759,10 @@ sources:
   country: Finland
   type: Public employment service (has a job-posting search API)
   url: https://tyomarkkinatori.fi/en
+  access: The search API is given only to organisations that file an activation form and get credentials.
   adapter: link_only
-  verified: "2026-11-29: API documentation seen in web search; adapter not built yet"
+  why_not: API needs an activation form and credentials
+  verified: "2026-12-03: API pages and terms read (KEHA Centre activation required)"
 
 - id: duunitori
   name: Duunitori
