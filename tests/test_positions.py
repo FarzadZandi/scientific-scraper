@@ -1,4 +1,4 @@
-import sys, json, tempfile, shutil
+import re, sys, json, tempfile, shutil
 from datetime import date
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
@@ -291,7 +291,7 @@ SAVED = {
     "https://www.muni.cz/en/about-us/careers/vacancies/82175": "muni_job.html",
     "https://www.aalto.fi/en/open-positions": "aalto_list.html",
     "https://www.aalto.fi/en/open-positions/doctoral-researcher-textile-chemistry-0": "aalto_job.html",
-    "https://www.myscience.ch/jobs": "myscience_list.html",
+    "https://www.myscience.ch/jobs&mode=rss": "myscience_ch.rss",
     "https://www.myscience.ch/jobs/id70755-phd_candidate_position_in_immunology_100-ck-care_ag-davos_wolfgang": "myscience_job.html",
     "https://www.leibniz-gemeinschaft.de/karriere/stellenportal": "leibniz_list.html",
 }
@@ -411,9 +411,60 @@ assert [(p.title, p.employer, p.deadline) for p in _b2["aalto_jobs"]] == [
     ("Doctoral Researcher, Textile Chemistry", "Aalto University", _b2["aalto_jobs"][0].deadline)] and _b2["aalto_jobs"][0].deadline
 _ms = _b2["myscience_ch"][0]
 assert _ms.employer == "CK-CARE AG Schenk Research Group" and _ms.country == "Switzerland", _ms
+# myScience RSS: the date is cut from the title, employer and fields come from the description; only the PhD
+# ad's page is opened (the postdoc and the other jobs keep their feed data)
+assert [p.title for p in _b2["myscience_ch"]] == ["PhD Candidate Position in Immunology (100%)"], _b2["myscience_ch"]
+assert _ms.site_fields == "Life Sciences, Health" and _ms.posted == date(2026, 11, 26), _ms
+_opened = [u for u in SavedHttp.seen if "myscience.ch/jobs/id" in u]
+assert len(_opened) == 1 and "id70755" in _opened[0], _opened
+from position_scraper.adapters.feeds import Rss
+_msall = {p.title: p for p in Rss(by_id["myscience_ch"], SavedHttp(_tmpf / "c7", "t"), _fp3, settings).fetch()}
+assert len(_msall) == 4 and _msall["Fachexpertin oder Fachexperte Bodenkartierung"].employer == "Berner Fachhochschule, BFH"
+assert _msall["Postdoctoral Researcher - Experimental immunology (80'100%)"].employer == "CK-CARE AG"
+for _ed in ("ch", "de", "at", "be", "fr", "uk"):
+    _pp = by_id[f"myscience_{_ed}"]["params"]
+    assert by_id[f"myscience_{_ed}"]["adapter"] == "rss" and _pp["feeds"] == [f"https://www.myscience.{_ed}/jobs&mode=rss"]
+    for _raw in ("3. Dez. 2026 - Doktorand/in (m/w/d)", "3 déc. 2026  - Doktorand/in (m/w/d)", "03.12.2026 - Doktorand/in (m/w/d)"):
+        assert re.match(_pp["title_pattern"], _raw).group("title") == "Doktorand/in (m/w/d)", (_ed, _raw)
+assert "myscience_nl" not in by_id, "there is no Dutch edition (HTTP 404)"
 _lb = _b2["leibniz_jobs"][0]
 assert "Geschichtswissenschaft" in _lb.title and "Leibniz-Institut für Europäische Geschichte" in _lb.employer, _lb
 print("round 2 sources ok:", len(_pos2), "positions from", len(_b2), "sources")
+
+# jobs.ac.uk moved its sitemap (404 on 4 Dec 2026): the sitemaps named in robots.txt are tried instead
+_MOVED = {
+    "https://www.jobs.ac.uk/sitemaps/index.xml":
+        "<sitemapindex><sitemap><loc>https://www.jobs.ac.uk/sitemaps/jobs-1.xml</loc></sitemap></sitemapindex>",
+    "https://www.jobs.ac.uk/sitemaps/jobs-1.xml":
+        "<urlset><url><loc>https://www.jobs.ac.uk/job/DTS900/phd-studentship-in-immunology</loc></url>"
+        "<url><loc>https://www.jobs.ac.uk/job/DTS901/finance-assistant</loc></url></urlset>",
+    "https://www.jobs.ac.uk/job/DTS900/phd-studentship-in-immunology":
+        '<script type="application/ld+json">{"@type":"JobPosting","title":"PhD Studentship in Immunology",'
+        '"hiringOrganization":{"name":"University of Leeds"},"jobLocation":{"address":{"addressLocality":"Leeds",'
+        '"addressCountry":"United Kingdom"}},"validThrough":"2027-01-31"}</script>',
+}
+
+
+class MovedSitemapHttp(Http):
+    seen = []
+    robots_txt = "User-agent: *\nDisallow: /search\nSitemap: https://www.jobs.ac.uk/sitemaps/index.xml\n"
+
+    def robots(self, base):
+        return Robots(self.robots_txt)
+
+    def get(self, url, params=None, headers=None, max_age_hours=12, check_robots=True, retries=3):
+        self.seen.append(url)
+        return (200, _MOVED[url], url) if url in _MOVED else (404, "", url)
+
+
+_ja = SitemapJsonLd(by_id["jobs_ac_uk"], MovedSitemapHttp(_tmpf / "c8", "t"), _fp3, settings).fetch()
+assert [(p.title, p.employer, p.country, p.deadline) for p in _ja] == [
+    ("PhD Studentship in Immunology", "University of Leeds", "United Kingdom", date(2027, 1, 31))], _ja
+assert MovedSitemapHttp.seen[0] == "https://www.jobs.ac.uk/sitemap.xml" and not any("DTS901" in u for u in MovedSitemapHttp.seen)
+MovedSitemapHttp.seen, MovedSitemapHttp.robots_txt = [], "User-agent: *\nDisallow: /search\n"
+assert SitemapJsonLd(by_id["jobs_ac_uk"], MovedSitemapHttp(_tmpf / "c9", "t"), _fp3, settings).fetch() == []
+assert MovedSitemapHttp.seen == ["https://www.jobs.ac.uk/sitemap.xml"], MovedSitemapHttp.seen
+print("sitemap from robots.txt ok")
 
 # jobRxiv with ad pages: employer and place come from the ad's JobPosting data
 SAVED["https://jobrxiv.org/job/lund-university-27001-doctoral-student-in-biochemistry/"] = "jobrxiv_ad.html"

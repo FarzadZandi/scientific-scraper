@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="/css/rss.xsl"?>
+<rss version="2.0" xmlns:atom="https://www.w3.org/2005/Atom">
+<channel>
+	<title>job portal - myScience - Science News, Jobs and Careers in Switzerland</title>
+	<link>https://www.myscience.ch</link>
+	<atom:link rel="self" type="application/atom+xml" href="https://www.myscience.ch/jobs&amp;mode=rss"/>
+	<language>EN</language>
+	<copyright>Copyright Scimetrica GmbH - www.scimetrica.com</copyright>
+ 	<generator>ScienceCMS</generator>
+ 	<description> </description>
+ 
+	<image>
+		<url>https://www.myscience.ch/image/myscience.svg</url>
+		<title>job portal - myScience - Science News, Jobs and Careers in Switzerland</title>
+		<link>https://www.myscience.ch</link>
+	</image> 
+ <item>
+   <title>3 Dec 2026  - Professeur-e ordinaire ou associé-e, médecin-chef-fe du Service d'hématologie</title>
+   <description>Université de Genève et hôpitaux Universitaires de Genève, HUG - Health</description>
+   <pubDate>Thu, 3 Dec 2026 14:10:54 GMT</pubDate>
+   <link>https://www.myscience.ch/jobs/id70772-professeur-e_ordinaire_ou_associe-e_medecin-chef-fe_du_service_d_hematologie-universite_de_geneve_et_hopitaux_universitaires_de_geneve_hug</link>
+ </item>
+ <item>
+   <title>1 Dec 2026  - Fachexpertin oder Fachexperte Bodenkartierung</title>
+   <description>Berner Fachhochschule, BFH - Geography - Agronomy &amp; Food Science</description>
+   <pubDate>Tue, 1 Dec 2026 15:03:42 GMT</pubDate>
+   <link>https://www.myscience.ch/jobs/id70816-fachexpertin_oder_fachexperte_bodenkartierung-berner_fachhochschule_bfh-zollikofen</link>
+ </item>
+ <item>
+   <title>26 Nov 2026  - PhD Candidate Position in Immunology (100%)</title>
+   <description>CK-CARE AG - Life Sciences - Health</description>
+   <pubDate>Thu, 26 Nov 2026 09:55:06 GMT</pubDate>
+   <link>https://www.myscience.ch/jobs/id70755-phd_candidate_position_in_immunology_100-ck-care_ag-davos_wolfgang</link>
+ </item>
+ <item>
+   <title>26 Nov 2026  - Postdoctoral Researcher - Experimental immunology (80'100%)</title>
+   <description>CK-CARE AG - Life Sciences - Health</description>
+   <pubDate>Thu, 26 Nov 2026 09:55:00 GMT</pubDate>
+   <link>https://www.myscience.ch/jobs/id70756-postdoctoral_researcher-experimental_immunology_80_100-ck-care_ag-davos_wolfgang</link>
+ </item>
+</channel>
+</rss>

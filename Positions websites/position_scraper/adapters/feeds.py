@@ -24,6 +24,8 @@ class Rss(Adapter):
       link_rewrite:  [regex, replacement] applied to item links (sites whose feed writes broken links)
       title_pattern: regex with named groups title, city, region, site_type, employer, to split titles such as
                      "Offre d'emploi CDD Doctorant : <title> (<city> - <region>) Ref:..." (CNRS)
+      description_pattern: regex with named groups employer and fields, applied to the item's description, such
+                     as "<employer> - <field> - <field>" (myScience)
       region_country: {region: country} for regions that name a country (CNRS "Etranger" = abroad)
       infer_country: true = read the country from employer, city and text (boards that cover many countries)
       employer_from_title: false = do not use the feed's title as the employer (boards with many employers)
@@ -46,6 +48,7 @@ class Rss(Adapter):
         self.feed_status = {}
         rewrite = self.params.get("link_rewrite")
         title_rx = re.compile(self.params["title_pattern"], re.S) if self.params.get("title_pattern") else None
+        desc_rx = re.compile(self.params["description_pattern"], re.S) if self.params.get("description_pattern") else None
         region_country = self.params.get("region_country") or {}
         for url, extra in self._feeds():
             try:
@@ -93,10 +96,16 @@ class Rss(Adapter):
                     region = g.get("region", "")
                     if region and region in region_country:
                         item_country = region_country[region]
+                fields = ""
+                md = desc_rx.match(desc) if desc_rx else None
+                if md:
+                    gd = {k: (v or "").strip() for k, v in md.groupdict().items()}
+                    item_emp = gd.get("employer") or item_emp
+                    fields = gd.get("fields", "").replace(" - ", ", ")
                 if self.params.get("infer_country"):
                     item_country = infer_country(item_emp, city, title, desc[:3000]) or item_country
                 out.append(self.pos(title=title, url=link, employer=item_emp, country=item_country, city=city,
-                                    posted=posted, description=desc, site_type=tags[:200]))
+                                    posted=posted, description=desc, site_type=tags[:200], site_fields=fields))
         if self.params.get("detail_jsonld"):
             self._details(out)
         return out
@@ -104,7 +113,10 @@ class Rss(Adapter):
     def _details(self, items):
         """Fill employer, place, deadline and text from the JobPosting data of the likely matches' ad pages."""
         need_type = bool(self.params.get("prefilter_needs_type", True))
-        todo = [p for p in items if p.url and self.looks_relevant(p.title, need_type=need_type)][: self.max_details]
+        todo = [p for p in items if p.url and self.looks_relevant(f"{p.title} {p.site_fields}", need_type=need_type)]
+        if len(todo) > self.max_details:
+            self.log(f"  {self.sname}: {len(todo)} likely matches, opening the first {self.max_details} ad pages")
+        todo = todo[: self.max_details]
         for p in todo:
             try:
                 status, html, _ = self.http.get(p.url, max_age_hours=24 * 14)

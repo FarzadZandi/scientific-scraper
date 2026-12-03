@@ -153,13 +153,33 @@ class JsonLdListing(Adapter):
 
 
 class SitemapJsonLd(JsonLdListing):
+    """sitemap.xml -> job URLs -> job pages. params: sitemaps, sitemap_include, url_regex, plus the
+    jsonld_listing settings. When none of the listed sitemaps answers, the sitemaps named in the site's
+    robots.txt are tried once (sites move their sitemaps; jobs.ac.uk did in 2026)."""
     kind = "sitemap_jsonld"
 
     def fetch(self):
         url_rx = re.compile(self.params["url_regex"])
-        sitemaps = self.params.get("sitemaps") or [self.source["url"].rstrip("/") + "/sitemap.xml"]
+        sitemaps = list(self.params.get("sitemaps") or [self.source["url"].rstrip("/") + "/sitemap.xml"])
         found: dict[str, str] = {}
-        seen_maps = set()
+        seen_maps: set[str] = set()
+        read, blocked = self._walk(sitemaps, url_rx, found, seen_maps)
+        if not read and not blocked and self.params.get("robots_sitemaps", True):
+            base = "{0.scheme}://{0.netloc}".format(urlsplit(self.source["url"]))
+            try:
+                rb = self.http.robots(base)
+            except Exception:  # robots.txt not reachable: nothing more to try
+                rb = None
+            extra = [u for u in (rb.sitemaps if rb else []) if u not in seen_maps]
+            if extra:
+                self.log(f"  {self.sname}: the listed sitemap did not answer; trying the {len(extra)} sitemap(s) "
+                         f"named in robots.txt")
+                self._walk(extra, url_rx, found, seen_maps)
+        return self._details(found)
+
+    def _walk(self, sitemaps: list[str], url_rx, found: dict[str, str], seen_maps: set[str]) -> tuple[bool, bool]:
+        """Read sitemaps (following sitemap indexes) and collect job URLs. Returns (any read, blocked)."""
+        read = False
         while sitemaps and len(seen_maps) < 30:
             sm = sitemaps.pop(0)
             if sm in seen_maps:
@@ -169,9 +189,10 @@ class SitemapJsonLd(JsonLdListing):
                 status, xml, _ = self.http.get(sm, max_age_hours=10)
             except Blocked as exc:
                 self.log(f"  {self.sname}: {exc}")
-                break
+                return read, True
             if status != 200:
                 continue
+            read = True
             locs = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", xml)
             if "<sitemapindex" in xml[:500]:
                 inc = self.params.get("sitemap_include")
@@ -184,4 +205,4 @@ class SitemapJsonLd(JsonLdListing):
                     parts = [x for x in urlsplit(loc).path.split("/") if x]
                     slug = max(parts, key=len) if parts else ""
                     found[loc] = unquote(slug).replace("-", " ").replace("_", " ")
-        return self._details(found)
+        return read, False
