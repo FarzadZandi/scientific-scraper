@@ -98,7 +98,47 @@ NETWORKS = [
     {"name": "ETH Domain", "ror": "https://ror.org/01rvn4p91", "pattern": "", "umbrella": "funder"},
     {"name": "Ludwig Boltzmann Gesellschaft", "ror": "https://ror.org/01v1jam04",
      "pattern": r"ludwig boltzmann institut", "umbrella": "funder"},
+    # added by Chat 12 (3 Dec 2026) after comparing the official institute lists of 18 countries
+    {"name": "INFN", "ror": "https://ror.org/005ta0471", "pattern": r"istituto nazionale di fisica nucleare"},
+    {"name": "Istituto Italiano di Tecnologia", "ror": "https://ror.org/042t93s57", "pattern": ""},
+    {"name": "Instituto de Salud Carlos III", "ror": "https://ror.org/00ca2c886", "pattern": ""},
+    {"name": "NWO-I", "ror": "https://ror.org/010e01376", "pattern": ""},
+    {"name": "UK Research and Innovation", "ror": "https://ror.org/001aqnf71", "pattern": "", "umbrella": "funder"},
+    {"name": "FORTH", "ror": "https://ror.org/052rphn09", "pattern": r"^forth institute"},
+    {"name": "NCSR Demokritos", "ror": "https://ror.org/038jp4m40", "pattern": ""},
+    {"name": "VIB", "ror": "https://ror.org/03xrhmk39", "pattern": r"^vib.(ugent|ku leuven|vub|uantwerp|uhasselt)"},
+    {"name": "SINTEF", "ror": "https://ror.org/01f677e56", "pattern": r"^sintef\b"},
+    {"name": "RISE", "ror": "https://ror.org/03nnxqz81", "pattern": ""},
 ]
+# Members that ROR does not link to their network, and members of official national institute lists (checked by
+# Chat 12 on 3 Dec 2026 against each organisation's own directory; lists and sources in HQ/reference/12_lists).
+# ROR IDs without the https://ror.org/ prefix. They only add a network where ROR gives none.
+NETWORK_MEMBERS = {
+    "CSIC": ["05e9bn444", "02n65n237", "05rtchs68", "00f3x4340", "041px5t13", "03ppnws78"],
+    "CNR": ["01jzrzb86", "03byxpq91", "044bfsy89"],
+    "Hungarian Research Network": ["05c9vr219", "03m7pt185"],
+    "Instituto de Salud Carlos III": ["00bvhmc43"],
+    # UKRI-supported institutes (ukri.org "Explainer: how UKRI's institutes support research and innovation")
+    "UK Research and Innovation": ["00pggkr55", "05dt4bt98", "02frzq211", "03px4ez74", "035dkdb55", "01djcs087",
+                                   "04r1cjx59", "04tnbqb63", "04rtjaj74", "02wedp412", "00gqx0331", "00874hx02",
+                                   "05etxs293"],
+    # institutes with government basic funding (forskningsradet.no "Grunnbevilgning", 33 institutes)
+    "Norwegian research institutes (basic funding)": [
+        "01gw5dy53", "05ey0h058", "02xhrye98", "00q7d9z06", "04aha0598", "03hrf8236", "04p2pa451", "02gagpf75",
+        "02v1rsx93", "04aah1z61", "0169gd037", "05m6y3182", "02w7rbf39", "00ee9xb13", "04ep2t954", "04dx54y73",
+        "05swz5441", "02w4kss89", "032jh6m87", "02wvb2a30", "01pznaa94", "01vmqaq17", "05pv30e80", "02jjgkb92",
+        "02ya78342", "04z1q2j11", "02jqtg033", "02gm7te43", "053qb6g74", "032ksge37", "02vw8cm83"],
+    # Danish GTS institutes (Approved Technological Service Institutes)
+    "GTS institutes (Denmark)": ["00n87rr37", "05jmnvy38", "006rhxn50", "05qbzsj10", "054z83b16", "01wmqvz89"],
+    "RISE": ["01ep8zz70"],
+    # accredited health research institutes (sanidad.gob.es, tabla29_2: 35 institutes)
+    "Accredited health research institutes (ISCIII)": [
+        "026yy9j15", "00j9b6f88", "05n3asa33", "03njn4610", "05xzb7x97", "037xbgq12", "05n7v5997", "059wbyv33",
+        "00zmnkx60", "025gxrt12", "03em6xj44", "041gvmd67", "0008xqs48", "01d5vx451", "03bzdww12", "005teat46",
+        "042nkmz09", "03mfyme49", "038c0gc18", "05n7xcf53", "04c9g9234", "00jdfsf63", "017bynh47", "02zx68e15",
+        "02whsjy88", "03fftr154", "002x1sg85", "02p8e3h61", "014v12a39", "053j10c72", "023d5h353", "0061s4v88",
+        "01a2wsa50"],
+}
 # Official counts the audit compares with (checked 1 Dec 2026). "network" counts kept rows under that
 # network; "category" counts kept rows of that category in the country.
 OFFICIAL_COUNTS = [
@@ -277,8 +317,9 @@ FOUNDATION_WORDS = [r"foundation", r"stiftung", r"fondation", r"fondazione", r"f
 FUNDER_WORDS = [r"forschungsgemeinschaft", r"\bfonds\b", r"\bfund\b", r"nationalfonds", r"research council",
                 r"science foundation", r"research foundation", r"forderung", r"funding", r"\btrust\b",
                 r"agence nationale de la recherche", r"innosuisse", r"\bnwo\b", r"organisatie voor wetenschappelijk onderzoek",
-                r"research and innovation", r"academy of finland", r"research agency", r"\bgrants?\b", r"\bfwf\b",
-                r"wissenschaftsfonds"]
+                r"academy of finland", r"\bgrants?\b", r"\bfwf\b", r"wissenschaftsfonds",
+                # UKRI's councils without "research council" in their names (Chat 12)
+                r"^innovate uk\b", r"^research england\b", r"facilities council"]
 GOVERNMENT_WORDS = [r"\bministry\b", r"ministerium", r"\bministere\b", r"ministero", r"ministerio", r"\bministerie\b",
                     r"ministerstvo", r"bundesamt\b", r"federal office", r"landesamt\b", r"statisti", r"\bcourt\b",
                     r"parliament", r"bundestag", r"senatsverwaltung", r"city council", r"municipality", r"\bgemeente\b",
@@ -288,12 +329,30 @@ GOVERNMENT_WORDS = [r"\bministry\b", r"ministerium", r"\bministere\b", r"ministe
                     r"air force", r"militar"]
 
 
+# Regional delegations, support services and IT offices of research organisations (CNRS and Inserm delegations,
+# INRAE "services deconcentres d'appui a la recherche"): they publish a little but nobody is supervised there.
+ADMIN_WORDS = [r"^(antenne )?services? deconcentres?", r"appui a la recherche", r"^delegation\b",
+               r"^l.inserm dans\b", r"^dsi.service informatique", r"^direction coordination des services"]
+RX_ADMIN = rx(ADMIN_WORDS)
+# "Academy of Sciences" names an academy network, not a university: removed before the university-word test.
+ACADEMY_OF_SCIENCES = [r"academy of sciences?( and arts)?", r"akademie der wissenschaften", r"akademie ved( cr| ceske)?",
+                       r"akademii nauk", r"akademia nauk", r"akademie vied", r"academie des sciences",
+                       r"tudomanyos akademia", r"academia de stiinte", r"academia romana", r"academy of arts and sciences",
+                       r"\bav cr\b", r"\bpan\b", r"\bsav\b"]
+RX_ACADEMY = rx(ACADEMY_OF_SCIENCES)
+# "research agency" alone does not make a funder: FOI (Sweden) is a research performer. A row named only with these
+# words stays a research institute when its own name has research words and it has at least 500 OpenAlex works.
+WEAK_FUNDER_WORDS = [r"research agency", r"research and innovation"]
+RX_WEAK_FUNDER = rx(WEAK_FUNDER_WORDS)
+
+
 def category_words(opts: dict) -> dict:
     """The word rules, with any extra words from the setting category_words added."""
     extra = opts.get("category_words") or {}
     base = {"central bank or regulator": CENTRAL_BANK_WORDS + REGULATOR_WORDS,
             "international organisation": INTL_WORDS, "international research body": INTL_RESEARCH_WORDS,
-            "funder": FUNDER_WORDS, "foundation": FOUNDATION_WORDS, "government body": GOVERNMENT_WORDS}
+            "funder": FUNDER_WORDS, "weak funder": WEAK_FUNDER_WORDS, "foundation": FOUNDATION_WORDS,
+            "government body": GOVERNMENT_WORDS, "administration": ADMIN_WORDS}
     return {k: rx(v + extra.get(k, [])) for k, v in base.items()}
 
 
@@ -306,6 +365,8 @@ def refine_category(cat: str, types: set, names: str, display: str, *, words: di
         return cat, ""
     if umbrella:
         return umbrella, "umbrella of a research network (its institutes are listed separately)"
+    if cat == "research institute" and network and words["administration"].search(display):
+        return "other", "regional office or support service of a research organisation (name)"
     if words["international research body"].search(names):
         return "research institute", "intergovernmental research body (CERN, EMBL, IIASA, UNU ...)"
     if words["central bank or regulator"].search(names):
@@ -315,12 +376,17 @@ def refine_category(cat: str, types: set, names: str, display: str, *, words: di
     if words["international organisation"].search(ancestor_names) and not ("facility" in types and research_name):
         return "international organisation", "part of an international organisation (parent)"
     if "funder" in types and not types & {"education", "facility", "healthcare"}:
-        if words["funder"].search(names) or not types - {"funder"}:
+        weak_only = (not words["funder"].search(names) and words["weak funder"].search(names)
+                     and research_display and oa_works >= 500)
+        if (words["funder"].search(names) or words["weak funder"].search(names) or not types - {"funder"}) \
+                and not weak_only:
             return "funder", "funder (ROR type funder and a funder name)"
         if words["foundation"].search(names) and not research_display and oa_works < 500:
             return "funder", "foundation of ROR type funder, without research words or many papers"
     in_network = bool(network)
-    if words["government body"].search(names) and not in_network and not linked_uni \
+    # a defence research agency or establishment with real output is a research institute (FOI, FFI, Dstl)
+    defence_research = bool(re.search(r"defen[cs]e (research|science)", names)) and oa_works >= 500
+    if words["government body"].search(names) and not in_network and not linked_uni and not defence_research \
             and not ("facility" in types and research_name) and ("government" in types or not research_name):
         return "government body", "ministry, office, statistics, defence or other authority (name)"
     if cat == "research institute" and "government" in types and not research_name and "facility" not in types \
@@ -374,7 +440,9 @@ def is_applied(names_text: str, country: str) -> bool:
 # ---------------------------------------------------------------- name matching
 LEGAL = {"gmbh", "ggmbh", "mbh", "ev", "gug", "ag", "kg", "haftungsbeschrankt", "gemeinnutzige",
          "gemeinnutziger", "srl", "spa", "sl", "ltd", "limited", "plc", "bv", "nv", "asbl", "vzw", "ets",
-         "onlus", "scarl", "inc", "eg", "stiftung", "foundation", "cic"}
+         "onlus", "scarl", "inc", "eg", "stiftung", "foundation", "cic",
+         # suffixes of academy and research-council institutes ("Instytut Fizyki PAN", "IGG-CNR", "v. v. i.")
+         "pan", "pas", "sav", "csic", "cnr", "vvi"}
 STOP = {"der", "die", "das", "des", "dem", "den", "fur", "und", "an", "in", "zu", "am", "im", "von", "vom",
         "of", "the", "for", "and", "at", "de", "la", "le", "les", "du", "di", "del", "della", "e", "et",
         "y", "i", "en", "van", "het", "voor", "a", "on", "s"}
@@ -389,12 +457,16 @@ SYN = {"universitat": "university", "universitaet": "university", "universite": 
        "akademie": "academy", "academie": "academy", "accademia": "academy", "akademia": "academy",
        "academia": "academy", "wissenschaften": "sciences", "science": "sciences",
        "munchen": "munich", "koln": "cologne", "nurnberg": "nuremberg", "wien": "vienna",
-       "hospitals": "hospital", "hosp": "hospital"}
+       "hospitals": "hospital", "hosp": "hospital", "institutes": "institute", "centres": "centre",
+       "centers": "centre", "laboratories": "laboratory", "laboratoire": "laboratory", "laboratorio": "laboratory",
+       "laboratorium": "laboratory"}
 PHRASES = [(r"\b(university|universitat|hochschule) (of|fur) applied sciences?\b", " uas "),
            (r"\bhochschule fur angewandte wissenschaft(en)?\b", " uas "),
            (r"\bapplied sciences?\b", " uas "),
            (r"\bmax planck (institut|institute)\b", " mpi "),
-           (r"\bsaint\b", " st ")]
+           (r"\bsaint\b", " st "),
+           (r"\b(of the |of |, )?(polish|czech|slovak|hungarian|bulgarian|romanian|austrian) academy of sciences?\b", " "),
+           (r"\b(polskiej akademii nauk|akademie ved( ceske republiky| cr)?|slovenskej akademie vied|v v i)\b", " ")]
 
 
 GENERIC = {"university", "uas", "institute", "centre", "technical", "sciences", "academy", "research",
@@ -402,9 +474,9 @@ GENERIC = {"university", "uas", "institute", "centre", "technical", "sciences", 
            "deutsche"}
 
 
-def name_tokens(name: str) -> list[str]:
+def name_tokens(name: str, _strip: bool = True) -> list[str]:
     text = plain(name)
-    for pattern, repl in PHRASES:
+    for pattern, repl in PHRASES if _strip else PHRASES[:-2]:
         text = re.sub(pattern, repl, text)
     out = []
     for t in text.split():
@@ -413,6 +485,8 @@ def name_tokens(name: str) -> list[str]:
             continue
         if t not in out:
             out.append(t)
+    if not out and _strip:          # the academy itself ("Polish Academy of Sciences") keeps its words
+        return name_tokens(name, _strip=False)
     return out
 
 
@@ -532,9 +606,14 @@ class Matcher:
         host = host_of(homepage)
         if host:
             ids = set(self.domains.get(host, ()))
+            parent_domain = False
             if not ids and not strict and host.count(".") >= 2:
                 ids = set(self.domains.get(host.split(".", 1)[1], ()))
+                parent_domain = True
             ids = {i for i in ids if self.info[i]["country"] == country}
+            if parent_domain:       # ujc.avcr.cz is not the academy's avcr.cz unless the names agree
+                words = set(name_tokens(re.sub(r"\([^)]*\)", " ", name))) - GENERIC
+                ids = {i for i in ids if words and words <= self._known(i)}
             if len(ids) == 1:
                 return next(iter(ids)), "website"
         vs = [name] if strict else variants(name)
@@ -554,6 +633,10 @@ class Matcher:
                         oid = next(iter(ids))
                         if plain(v) == plain(name) or words & self._known(oid):
                             return oid, "acronym"
+                    elif ids and words:
+                        fit = [i for i in sorted(ids) if words & self._known(i)]
+                        if len(fit) == 1:
+                            return fit[0], "acronym"
                 continue
             for v in vs:
                 ids = index.get((country, norm(v)))
@@ -648,7 +731,8 @@ def settings(cfg: dict) -> dict:
             "add_missing": bool(opts.get("add_missing_from_lists", False)),
             "max_share": float(opts.get("max_share_of_daily_allowance", 0.4)),
             "official_counts": opts.get("official_counts") or OFFICIAL_COUNTS,
-            "category_words": merge_words(DEFAULT_CATEGORY_WORDS, opts.get("category_words") or {})}
+            "category_words": merge_words(DEFAULT_CATEGORY_WORDS, opts.get("category_words") or {}),
+            "network_members": merge_members(NETWORK_MEMBERS, opts.get("network_members") or {})}
 
 
 # Extra category words that are always on; the setting category_words adds to them (HQ, 2 Dec 2026: ZSI Vienna and
@@ -662,6 +746,16 @@ def merge_words(base: dict, extra: dict) -> dict:
         key = str(k).strip().lower()
         out.setdefault(key, [])
         out[key] += [str(w) for w in (v or []) if str(w) not in out[key]]
+    return out
+
+
+def merge_members(base: dict, extra: dict) -> dict:
+    """NETWORK_MEMBERS plus the setting network_members (network name -> ROR IDs); names keep their spelling."""
+    out = {k: list(v) for k, v in base.items()}
+    for k, v in (extra if isinstance(extra, dict) else {}).items():
+        key = next((b for b in out if b.lower() == str(k).strip().lower()), str(k).strip())
+        out.setdefault(key, [])
+        out[key] += [str(i).strip() for i in (v or []) if str(i).strip() and str(i).strip() not in out[key]]
     return out
 
 
@@ -1433,6 +1527,11 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
     rx_research = rx(opts["research_words"] + (opts.get("category_words") or {}).get("research institute", []))
     nets = opts["networks"]
     net_by_id = {n["ror"]: n["name"] for n in nets if n["ror"]}
+    members = {}
+    for net, ids in (opts.get("network_members") or {}).items():
+        for i in ids:
+            i = str(i).strip()
+            members[i if i.startswith("http") else "https://ror.org/" + i] = net
     net_rx = [(n["name"], re.compile(n["pattern"])) for n in nets if n["pattern"]]
     edu = {r["org_id"] for r in rows if "education" in (r["types"] or "")}
     umbrella_of = {n["ror"]: n.get("umbrella") or "" for n in nets if n["ror"]}
@@ -1467,6 +1566,22 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
             cur = ps[0]
             seen.add(cur)
 
+    def top_parent_name(oid):
+        """Name of the highest parent that is not a ministry or other government body (a ministry is not a
+        network: VTT's parent is a ministry, ISCIII's centres show ISCIII)."""
+        chain, cur, seen = [], oid, {oid}
+        while True:
+            ps = [p for p in parent_ids(by_id[cur]) if p and p not in seen]
+            if not ps:
+                break
+            cur = ps[0]
+            seen.add(cur)
+            chain.append(cur)
+        for p in reversed(chain):
+            if not words["government body"].search(fold(by_id[p]["name"] or "")):
+                return by_id[p]["name"] or ""
+        return ""
+
     added: dict[str, Counter] = defaultdict(Counter)
     moves: dict[str, Counter] = defaultdict(Counter)        # (country) -> (before -> after, rule) -> rows
     changed = []                                            # rows whose category changed
@@ -1482,10 +1597,11 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
             network = next((net_by_id[a] for a in anc if a in net_by_id), "")
         if not network:
             network = next((n for n, pat in net_rx if pat.search(names)), "")
+        if not network:
+            network = members.get(oid, "")
         is_net_member = bool(network)
         if not network and anc:
-            top = root(oid)
-            network = by_id[top]["name"] if top != oid else ""
+            network = top_parent_name(oid)
         oa_works = int(r["oa_works"] or 0)
         fw = field.get(oid, 0)
         research_name = bool(rx_research.search(names))
@@ -1527,7 +1643,13 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
             category = ("university" if RX_UNI.search(names) else "hospital" if RX_LIST_HOSPITAL.search(names)
                         else "research institute")
         elif "education" in types:
-            if rx_research.search(display) and not RX_UNI.search(names):
+            no_academy = RX_ACADEMY.sub(" ", names)
+            if oid in eter:
+                category = "university"
+            elif rx_research.search(display) and not RX_UNI.search(no_academy):
+                category = "research institute"
+            elif is_net_member and not RX_UNI_STRONG.search(fold(r["name"] or "")) and not RX_UNI_STRONG.search(
+                    no_academy.split(" ; ")[0]):
                 category = "research institute"
             elif (RX_UNI_STRONG.search(names) or oid in eter or oa_works >= EDU_MIN_WORKS
                   or r["country"] not in listed):
@@ -1565,6 +1687,10 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
         doctorate = doctorate_of(r["country"], names, bool(applied), eter_doc) if category == "university" else ""
         # could a doctoral researcher be supervised here? (research institutes and hospitals)
         parent_uni = [p for p in parent_ids(r) if p in edu]
+        if category == "research institute" and is_net_member and parent_uni and not cat_rule:
+            # a joint unit (French UMR, Spanish centro mixto, VIB centre): doctoral candidates enrol at the university
+            unis = "; ".join(by_id[p]["name"] or "" for p in parent_uni[:2])
+            cat_rule = f"joint unit of {network} and {unis}: the doctorate is awarded by the university"
         if category == "research institute":
             if is_net_member or linked_uni or e is not None or "intergovernmental" in cat_rule:
                 supervision = "yes"

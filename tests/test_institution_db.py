@@ -484,6 +484,78 @@ def test_old_database_is_migrated():
         conn.close()
 
 
+def test_institutes_europe():
+    """Chat 12: networks ROR does not link, academy institutes, ETER, offices, defence research, ministries."""
+    R = "https://ror.org/"
+    def row(oid, name, cc, types, parents=(), other="", acr="", works=1000, domains=""):
+        return idb.org_row(org_id=R + oid, ror_id=R + oid, name=name, other_names=other, acronyms=acr, types=types,
+                           country=cc, city="", domains=domains, parents=json.dumps([R + p for p in parents]),
+                           source="ROR", oa_works=works)
+    with tempfile.TemporaryDirectory() as tmp:
+        conn = idb.connect(Path(tmp) / "db.sqlite")
+        idb.insert_orgs(conn, [
+            row("02gfc7t72", "Consejo Superior de Investigaciones Científicas", "ES", "funder, government"),
+            row("05e9bn444", "Institute of Mathematical Sciences", "ES", "facility, funder"),   # ICMAT: no ROR parent
+            row("05r0vyz12", "Ministerio de Ciencia, Innovación y Universidades", "ES", "government"),
+            row("00ca2c886", "Instituto de Salud Carlos III", "ES", "funder, nonprofit", ["05r0vyz12"]),
+            row("01rd4et50", "Centro Nacional de Sanidad Ambiental", "ES", "facility", ["00ca2c886"]),
+            row("0vtt0min0", "Ministry of Economic Affairs and Employment", "FI", "government"),
+            row("04b181w54", "VTT Technical Research Centre of Finland", "FI", "funder, nonprofit", ["0vtt0min0"]),
+            row("03h7qq074", "Slovak Academy of Sciences", "SK", "funder, government"),
+            row("01yjtde78", "Institute of History of the Slovak Academy of Sciences", "SK", "education", ["03h7qq074"]),
+            row("056d84691", "Karolinska Institutet", "SE", "education, funder"),
+            row("0470cgs30", "Swedish Defence Research Agency", "SE", "funder, government", works=5134),
+            row("02feahw73", "Centre National de la Recherche Scientifique", "FR", "funder, government"),
+            row("0dr11alps", "Délégation Alpes", "FR", "government", ["02feahw73"], works=61),
+            row("001aqnf71", "UK Research and Innovation", "GB", "funder, government"),
+            row("02b5d8509", "Natural Environment Research Council", "GB", "funder, government", ["001aqnf71"]),
+            row("01rhff309", "British Antarctic Survey", "GB", "government", ["02b5d8509"], works=15170),
+            row("0innovuk0", "Innovate UK", "GB", "government, funder", ["001aqnf71"]),
+            row("02gm7te43", "Norwegian Computing Center", "NO", "nonprofit", other="Norsk Regnesentral", works=1799),
+        ])
+        conn.execute("INSERT INTO eter (eter_id, country, name, category, doctorate, org_id) VALUES "
+                     "('SE0001', 'SE', 'Karolinska Institutet', 'university', 'yes', ?)", (R + "056d84691",))
+        conn.commit()
+        idb.classify(conn, idb.settings({}), "", log=lambda *a: None)
+        got = {r["name"]: r for r in conn.execute("SELECT * FROM org")}
+        icmat = got["Institute of Mathematical Sciences"]
+        assert icmat["network"] == "CSIC" and icmat["supervision_likely"] == "yes"
+        assert got["Centro Nacional de Sanidad Ambiental"]["network"] == "Instituto de Salud Carlos III"
+        assert got["VTT Technical Research Centre of Finland"]["network"] == ""          # a ministry is no network
+        assert got["Institute of History of the Slovak Academy of Sciences"]["category"] == "research institute"
+        assert got["Karolinska Institutet"]["category"] == "university"                   # ETER lists it
+        assert got["Swedish Defence Research Agency"]["category"] == "research institute"
+        assert got["Délégation Alpes"]["category"] == "other"
+        bas = got["British Antarctic Survey"]
+        assert bas["category"] == "research institute" and bas["network"] == "UK Research and Innovation"
+        assert got["Innovate UK"]["category"] == "funder"
+        nr = got["Norwegian Computing Center"]
+        assert nr["category"] == "research institute" and nr["network"].startswith("Norwegian research institutes")
+        # a setting adds members without code
+        opts = idb.settings({"institution_search": {"network_members": {"CSIC": ["0abcdefg1"]}}})
+        assert "0abcdefg1" in opts["network_members"]["CSIC"] and "05e9bn444" in opts["network_members"]["CSIC"]
+        conn.close()
+    # matcher: academy suffixes, plurals, a shared acronym, a parent domain
+    rows = [
+        {"org_id": "ifpan", "name": "Institute of Physics, Polish Academy of Sciences",
+         "other_names": "Instytut Fizyki Polskiej Akademii Nauk", "acronyms": "IFPAN", "country": "PL", "city": "Warsaw",
+         "domains": ""},
+        {"org_id": "ifj", "name": "Institute of Nuclear Physics, Polish Academy of Sciences", "other_names": "",
+         "acronyms": "", "country": "PL", "city": "Krakow", "domains": ""},
+        {"org_id": "isc", "name": "Institute for Complex Systems", "other_names": "Istituto dei Sistemi Complessi",
+         "acronyms": "ISC", "country": "IT", "city": "Rome", "domains": ""},
+        {"org_id": "sex", "name": "Istituto di Sessuologia Clinica", "other_names": "", "acronyms": "ISC",
+         "country": "IT", "city": "Rome", "domains": ""},
+        {"org_id": "cas", "name": "Czech Academy of Sciences", "other_names": "", "acronyms": "", "country": "CZ",
+         "city": "Prague", "domains": "avcr.cz"},
+    ]
+    m = idb.Matcher(rows)
+    assert m.find("Instytut Fizyki PAN", "PL")[0] == "ifpan"
+    assert m.find("Institutes for complex systems (ISC)", "IT")[0] == "isc"
+    assert m.find("Czech Language Institute of the CAS", "CZ", "https://ujc.avcr.cz/")[0] is None
+    assert m.find("Polish Academy of Sciences", "PL") == (None, "")
+
+
 if __name__ == "__main__":
     test_parser_and_robots()
     test_names_and_matcher()
@@ -493,4 +565,5 @@ if __name__ == "__main__":
     test_share_limit()
     test_check_lists_and_eter()
     test_old_database_is_migrated()
+    test_institutes_europe()
     print("institution database tests passed")
