@@ -60,6 +60,9 @@ the public templates. The original owner's profile, if present, stays local.
    requirements installed). Add a test with every fix. Tests stay offline: web traffic is faked.
 8. For anything written for the owner: plain, short English. No e-mail automation: his Gmail is never
    used, and Outlook only with his explicit consent each time. Results are files he can open (Excel, .md).
+   Job-alert e-mails that a user saves as files (.eml or .msg) into the tool's alert folder may be read
+   for title, institution, country, deadline and link. The tool never opens a mailbox and never keeps
+   sender or recipient addresses. (Owner's decision, 4 Dec 2026.)
 9. After each major change, test, commit, push to GitHub and rebuild the ZIP from the commit with
    `build_zip.bat`. Keep personal settings, keys, contacts, drafts and outputs out of both.
    When the work is split across chats, workers commit locally only. The coordinating chat (HQ)
