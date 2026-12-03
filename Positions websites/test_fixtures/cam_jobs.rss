@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel>
+<title>Jobs at the University of Cambridge</title>
+<link>https://www.jobs.cam.ac.uk/job/</link>
+<atom:link href="https://www.jobs.cam.ac.uk/job/?format=rss" rel="self" type="application/rss+xml" />
+<item>
+<title>AZ funded PhD Studentship (Fixed Term) in clinical pharmacology</title>
+<description><![CDATA[<p>A fully funded PhD studentship in clinical pharmacology. Closing Date: 18 January 2027.</p>]]></description>
+<category>Studentships</category>
+<link>https://www.jobs.cam.ac.uk/job/52001/</link>
+<guid>https://www.jobs.cam.ac.uk/job/52001/</guid>
+<pubDate>Mon, 30 Nov 2026 00:00:00 GMT</pubDate>
+<applyOnlineUrl>https://www.jobs.cam.ac.uk/job/52001/apply/</applyOnlineUrl>
+</item>
+<item>
+<title>Accounts Assistant - Helpdesk (fixed term)</title>
+<description><![CDATA[<p>Finance division.</p>]]></description>
+<category>Assistant staff</category>
+<link>https://www.jobs.cam.ac.uk/job/52002/</link>
+<pubDate>Mon, 30 Nov 2026 00:00:00 GMT</pubDate>
+</item>
+</channel>
+</rss>

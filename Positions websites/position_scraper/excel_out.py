@@ -21,7 +21,7 @@ WRAP = Alignment(wrap_text=True, vertical="top")
 
 COLS = [("Score", 7), ("Type", 14), ("Title", 60), ("Employer", 34), ("City", 14), ("Country", 13),
         ("Deadline", 11), ("Days left", 8), ("Posted", 11), ("Source", 22), ("Also on", 22),
-        ("Matched keywords", 34), ("Flags", 40), ("Ad language", 9), ("New", 6), ("First seen", 11),
+        ("Matched keywords", 34), ("Flags", 40), ("Ad language", 9), ("New", 6), ("Date found", 11),
         ("My status", 14), ("Notes", 30)]
 
 
@@ -100,6 +100,7 @@ def write(positions, status, sources, profile, stats, path: Path) -> Path:
     wr.column_dimensions["A"].width = 120
     lines = [
         f"PhD positions, {date.today().isoformat()}, profile: {profile.name}",
+        getattr(profile, "field_note", "") or "",
         "",
         "Positions: relevant ads from every site that is read automatically, best match first. Duplicates found on "
         "several sites are merged ('Also on'). Expired ads are dropped.",
@@ -108,7 +109,8 @@ def write(positions, status, sources, profile, stats, path: Path) -> Path:
         "'(from text)' means the type was found in the ad text rather than the title.",
         "Flags: language requirements, ads written in a local language, export-control or security screening, "
         "self-funding. Always read the ad itself before deciding.",
-        "Days left is orange when 14 days or fewer remain. New is green for ads first seen in this run.",
+        "Days left is orange when 14 days or fewer remain. New is green for ads first seen in this run. "
+        "Date found: the day an ad was first found by this tool.",
         "Search links: one-click searches on sites that are not read automatically (LinkedIn, Indeed, FindAPhD, "
         "national portals).",
         "",

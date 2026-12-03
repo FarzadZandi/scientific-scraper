@@ -9,6 +9,7 @@ from urllib.parse import quote_plus, urljoin
 import feedparser
 from bs4 import BeautifulSoup
 
+from ..geo import infer_country
 from ..http import Blocked
 from ..jsonld import html_to_text
 from ..profile import parse_date
@@ -16,19 +17,34 @@ from .base import Adapter
 
 
 class Rss(Adapter):
+    """RSS or Atom feeds. params:
+      feeds:         list of URLs, or of {url, employer, country} entries (several employers in one source)
+      feed_template + subdomains: {sub: employer} (Varbi)
+      employer:      fixed employer for every item (otherwise taken from the feed title)
+      link_rewrite:  [regex, replacement] applied to item links (sites whose feed writes broken links)
+      title_pattern: regex with named groups title, city, region, site_type, employer, to split titles such as
+                     "Offre d'emploi CDD Doctorant : <title> (<city> - <region>) Ref:..." (CNRS)
+      region_country: {region: country} for regions that name a country (CNRS "Etranger" = abroad)
+      infer_country: true = read the country from employer, city and text (boards that cover many countries)
+    Item categories become the site's own position type (used when the title names none)."""
     kind = "rss"
 
-    def _feeds(self) -> list[tuple[str, str]]:
-        feeds = [(u, "") for u in self.params.get("feeds", [])]
+    def _feeds(self) -> list[tuple[str, dict]]:
+        feeds = []
+        for f in self.params.get("feeds", []):
+            feeds.append((f, {}) if isinstance(f, str) else (f["url"], f))
         tpl = self.params.get("feed_template")
         for sub, employer in (self.params.get("subdomains") or {}).items():
-            feeds.append((tpl.replace("{sub}", sub), employer))
+            feeds.append((tpl.replace("{sub}", sub), {"employer": employer}))
         return feeds
 
     def fetch(self):
         out = []
         self.feed_status = {}
-        for url, employer in self._feeds():
+        rewrite = self.params.get("link_rewrite")
+        title_rx = re.compile(self.params["title_pattern"], re.S) if self.params.get("title_pattern") else None
+        region_country = self.params.get("region_country") or {}
+        for url, extra in self._feeds():
             try:
                 status, text, _ = self.http.get(url, max_age_hours=8)
             except Blocked as exc:
@@ -42,18 +58,40 @@ class Rss(Adapter):
                 self.feed_status[url] = f"HTTP {status}"
                 continue
             feed = feedparser.parse(text)
+            if not feed.entries and not (feed.feed or {}).get("title"):
+                self.feed_status[url] = "not a feed"
+                continue
             chan = (feed.feed or {}).get("title", "")
-            emp = employer or re.sub(r"^(nya lediga jobb hos|lediga jobb (vid|hos)|vacancies at|jobs at)\s+", "",
-                                     chan, flags=re.I).strip()
+            emp = extra.get("employer") or self.params.get("employer") or re.sub(
+                r"^(nya lediga jobb hos|lediga jobb (vid|hos)|vacancies at|jobs at)\s+", "", chan, flags=re.I).strip()
+            country = extra.get("country") or self.source.get("country_name", "")
             self.feed_status[url] = f"ok ({len(feed.entries)} items)"
             for e in feed.entries:
                 posted = None
                 if getattr(e, "published_parsed", None):
                     posted = date(*e.published_parsed[:3])
+                elif getattr(e, "updated_parsed", None):
+                    posted = date(*e.updated_parsed[:3])
                 desc = html_to_text(e.get("summary") or e.get("description") or "")
-                out.append(self.pos(title=(e.get("title") or "").strip(), url=e.get("link") or "",
-                                    employer=emp, country=self.source.get("country_name", ""),
-                                    posted=posted, description=desc))
+                link = (e.get("link") or "").strip()
+                if rewrite and len(rewrite) == 2:
+                    link = re.sub(rewrite[0], rewrite[1], link)
+                tags = ", ".join(t.get("term", "") for t in (e.get("tags") or []) if t.get("term"))
+                title, city, item_country, item_emp = html_to_text(e.get("title") or "", 300), "", country, emp
+                m = title_rx.match(title) if title_rx else None
+                if m:
+                    g = {k: (v or "").strip() for k, v in m.groupdict().items()}
+                    title = g.get("title") or title
+                    city = g.get("city", "")
+                    tags = ", ".join(x for x in (g.get("site_type", ""), tags) if x)
+                    item_emp = g.get("employer") or emp
+                    region = g.get("region", "")
+                    if region and region in region_country:
+                        item_country = region_country[region]
+                if self.params.get("infer_country"):
+                    item_country = infer_country(item_emp, city, title, desc[:3000]) or item_country
+                out.append(self.pos(title=title, url=link, employer=item_emp, country=item_country, city=city,
+                                    posted=posted, description=desc, site_type=tags[:200]))
         return out
 
 

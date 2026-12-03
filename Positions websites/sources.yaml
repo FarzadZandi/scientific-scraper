@@ -4,15 +4,25 @@
 #   adapter: how the scraper reads the site
 #     euraxess        EURAXESS list pages (built-in)
 #     jsonld_listing  search/list pages -> job pages with schema.org JobPosting data
-#     sitemap_jsonld  sitemap.xml -> job pages with JobPosting data
+#     sitemap_jsonld  sitemap.xml -> job pages with JobPosting data (JSON-LD or microdata, e.g. SAP SuccessFactors)
 #                     generic_detail_limit caps extra title-only candidates inside max_details
-#     rss             RSS/Atom feeds
+#     (jsonld_listing and sitemap_jsonld) employer: used when a job page names none; link_regex_on: url matches
+#                     the whole link (sites whose job links differ only in the query string); detail_fields:
+#                     {title|employer|city: regex} read from job pages without JobPosting data
+#     rss             RSS/Atom feeds. feeds: list of URLs or {url, employer, country}; employer: fixed employer;
+#                     title_pattern: regex with named groups (title, city, region, site_type) to split titles;
+#                     region_country: {region: country}; infer_country: read the country from the ad;
+#                     link_rewrite: [regex, replacement] for broken links
+#     xml_jobs        plain XML job lists (Helmholtz export, Personio): record (element of one job) and
+#                     fields {title, url, employer, city, country, deadline, posted, description, site_type}
+#                     with element paths ("a|b" = a or b, "a/b" = child); url_template builds links from fields
 #     jobbnorge | jobtech   open job APIs
 #     html_css        list pages read with CSS selectors (see README for the fields)
 #     link_only       not read automatically (robots.txt or terms forbid it, bot protection, or not
 #                     built yet); the workbook gives a ready-made search link instead.
 #                     why_not: the short reason shown in the workbook
 #   search_url: a human search link; {query} is replaced by each search query of the profile
+#   aggregator: true for boards that repost other sites' ads (the direct source wins when an ad is found twice)
 #   verified: what was checked and when. "Not yet checked" entries are tested by check_sources.bat
 #
 # Country-level EURAXESS, LinkedIn, Indeed and Academic Positions links are added automatically
@@ -96,8 +106,12 @@ sources:
   url: https://www.nature.com/naturecareers/jobs/phd-position
   search_url: "https://www.nature.com/naturecareers/jobs/phd-position/?keywords={query}"
   coverage: Mostly natural and life sciences
+  access: >-
+    robots.txt disallows the RSS feeds (/naturecareers/jobsrss/) and the job search; job pages and the sitemap
+    are allowed, but the Springer Nature terms could not be confirmed to allow scripts, so it stays a link.
   adapter: link_only
-  verified: "2026-11-29: seen in web search"
+  why_not: robots.txt disallows its RSS feeds; terms not confirmed
+  verified: "2026-12-03: robots.txt read (Disallow /naturecareers/jobsrss/ and /naturecareers/jobs/search)"
 
 - id: the_unijobs
   name: Times Higher Education Unijobs
@@ -105,8 +119,12 @@ sources:
   type: International academic job board
   url: https://www.timeshighereducation.com/unijobs/listings/europe/
   search_url: "https://www.timeshighereducation.com/unijobs/listings/?keywords={query}"
+  access: >-
+    The Website Terms of Use (section 10) forbid data mining, robots, spiders and scraping for any purpose;
+    robots.txt also disallows the RSS feeds and searches.
   adapter: link_only
-  verified: "2026-11-29: seen in web search"
+  why_not: terms of use forbid robots and scraping
+  verified: "2026-12-03: Website Terms of Use and robots.txt read"
 
 - id: scholarshipdb
   name: ScholarshipDb
@@ -195,11 +213,17 @@ sources:
 - id: jobrxiv
   name: jobRxiv
   country: Europe (all)
-  type: Science job board (mostly life sciences)
+  type: Science job board (mostly life sciences, worldwide; non-profit)
   url: https://jobrxiv.org/
   search_url: "https://jobrxiv.org/?s={query}"
-  adapter: link_only
-  verified: "Not yet checked"
+  coverage: Lab positions worldwide; the country is read from the ad text and ads outside Europe are dropped
+  access: Public RSS feed of all job listings; robots.txt allows it
+  aggregator: true
+  adapter: rss
+  params:
+    feeds: ["https://jobrxiv.org/feed/?post_type=job_listing"]
+    infer_country: true
+  verified: "2026-12-03: robots.txt read (only WordPress admin and shop paths disallowed); feed checked (RSS 2.0)"
 
 - id: academicjobs_com
   name: AcademicJobs.com
@@ -260,29 +284,91 @@ sources:
   adapter: link_only
   verified: "Not yet checked"
 
-- id: maxplanck_jobs
-  name: Max Planck Society job portal
+- id: tum_jobs
+  name: TUM job board, doctoral positions
   country: Germany
-  type: Research organisation (incl. MPI for Innovation and Competition)
+  type: University job board (Technical University of Munich)
+  url: https://jobs.tum.de/stellen?category=doctoral
+  coverage: TUM's doctoral (Promotion) positions; the old MyTUM job feed was shut down
+  access: Server-rendered list with links to each job page
+  adapter: jsonld_listing
+  params:
+    employer: Technical University of Munich
+    listing_urls: ["https://jobs.tum.de/stellen?category=doctoral", "https://jobs.tum.de/stellen?category=scientific"]
+    link_regex: '^/stellen/\d+-'
+    base_url: https://jobs.tum.de
+    prefilter: false
+    max_details: 40
+  verified: "2026-12-03: list pages seen (categories doctoral and scientific); live run pending"
+- id: de_institute_feeds
+  name: German universities and institutes with job feeds (RSS)
+  country: Germany
+  type: University and institute job feeds
+  url: https://uol.de/en/jobs/rss-feeds
+  coverage: University of Oldenburg (research staff), DKFZ Heidelberg, Helmholtz-Zentrum Berlin, MPI-CBG Dresden
+  access: Each site publishes its job list as an RSS feed for readers
+  adapter: rss
+  params:
+    feeds:
+      - {url: "https://uol.de/en/jobs/rss?kat=w", employer: University of Oldenburg}
+      - {url: "https://www.dkfz.de/xml/rssfeed/2.0/jobs.php", employer: German Cancer Research Center (DKFZ)}
+      - {url: "https://www.helmholtz-berlin.de/pubbin/rss/jobs", employer: Helmholtz-Zentrum Berlin}
+      - {url: "https://www.mpi-cbg.de/jobs-feed", employer: MPI of Molecular Cell Biology and Genetics}
+  verified: "2026-12-03: the four feeds seen in web search (RSS 2.0); live run pending"
+
+- id: maxplanck_jobs
+  name: Max Planck Society job offers (RSS)
+  country: Germany
+  type: Research organisation (all Max Planck Institutes)
   url: https://www.mpg.de/stellenboerse
-  adapter: link_only
-  verified: "Not yet checked"
+  coverage: The latest 30 job offers of all institutes (PhD, postdoc, group leader); English feed
+  access: Official RSS feed; robots.txt allows everything
+  adapter: rss
+  params:
+    feeds: ["https://www.mpg.de/feeds/jobs.rss"]
+    employer: Max Planck Society
+  verified: "2026-12-03: robots.txt read (no rules); feed checked (RSS 2.0, 30 items, 6 PhD offers)"
 
 - id: fraunhofer_jobs
   name: Fraunhofer job portal
   country: Germany
-  type: Research organisation (applied research, incl. ISI and FIT)
+  type: Research organisation (applied research, 76 institutes)
   url: https://jobs.fraunhofer.de/
-  adapter: link_only
-  verified: "Not yet checked"
+  coverage: All Fraunhofer jobs; doctoral posts are usually "Wissenschaftliche*r Mitarbeiter*in" with a doctorate
+  access: >-
+    SAP SuccessFactors career site: sitemap.xml lists every job page; robots.txt disallows only application and
+    account paths. Job titles are in the page addresses, so only likely matches are opened.
+  adapter: sitemap_jsonld
+  params:
+    employer: Fraunhofer-Gesellschaft
+    sitemaps: ["https://jobs.fraunhofer.de/sitemap.xml"]
+    url_regex: '/job/'
+    prefilter_needs_type: true
+    max_details: 40
+    generic_detail_limit: 10
+    generic_detail_types: [PhD, Predoc, "WiMi (PhD possible)"]
+  verified: "2026-12-03: robots.txt read; sitemap.xml checked (job URLs with titles)"
 
 - id: helmholtz_jobs
-  name: Helmholtz job portal
+  name: Helmholtz Association job export (XML)
   country: Germany
-  type: Research organisation
+  type: Research organisation (all 18 Helmholtz centres)
   url: https://www.helmholtz.de/karriere/stellenangebote/
-  adapter: link_only
-  verified: "Not yet checked"
+  coverage: Every current job of the Helmholtz centres (DESY, Juelich, KIT, DKFZ, HZDR, AWI and others), with type and deadline
+  access: >-
+    Public XML exports on helmholtz.de (made for job boards). robots.txt disallows only URLs with query strings
+    and asks for a 30-second crawl delay, which the scraper keeps.
+  adapter: xml_jobs
+  params:
+    record: job
+    feeds:
+      - url: "https://www.helmholtz.de/helmholtzdatensaetze/news-und-presseinformationen/stellenangebote/nature-export/xml-export-nature/"
+        fields: {title: title, url: applicationUrl, employer: employerName, city: addresses/address/city,
+                 country: addresses/address/country, deadline: expiresOn, posted: createdOn,
+                 description: description, site_type: jobType}
+      - url: "https://www.helmholtz.de/en/hochschul-jobde/"
+        fields: {title: title, url: url, employer: institute, city: location, site_type: position}
+  verified: "2026-12-03: robots.txt read (Disallow URLs with ?, crawl-delay 30); both exports checked (172 jobs, 25 PhD theses)"
 
 - id: jobvector
   name: jobvector
@@ -324,10 +410,19 @@ sources:
 - id: univie_jobs
   name: University of Vienna job portal
   country: Austria
-  type: University job portal (praedoc posts)
+  type: "University job portal (praedoc posts: university assistant predoctoral)"
   url: https://jobs.univie.ac.at/
-  adapter: link_only
-  verified: "Not yet checked"
+  coverage: All jobs of the University of Vienna except professorships (about 100 at a time)
+  access: SAP SuccessFactors career site; sitemap.xml lists every job page with its title
+  adapter: sitemap_jsonld
+  params:
+    employer: University of Vienna
+    sitemaps: ["https://jobs.univie.ac.at/sitemap.xml"]
+    url_regex: '/job/'
+    max_details: 45
+    generic_detail_limit: 35
+    generic_detail_types: [PhD, Predoc, "WiMi (PhD possible)"]
+  verified: "2026-12-03: sitemap.xml checked (103 job URLs)"
 
 - id: ams_jobs
   name: AMS alle jobs (Arbeitsmarktservice)
@@ -370,6 +465,23 @@ sources:
     link: "a.job-ad__item__link[href*='/job/view/']"
     employer: ".job-ad__item__company"
   verified: "2026-11-29: live scripts read 138 listing ads and kept one with a robotics profile"
+
+- id: epfl_jobs
+  name: EPFL careers
+  country: Switzerland
+  type: University job portal (SAP SuccessFactors)
+  url: https://careers.epfl.ch/
+  coverage: EPFL jobs incl. PhD-student and doctoral assistant posts in labs (most PhD admissions run through the doctoral schools)
+  access: SAP SuccessFactors career site; sitemap.xml lists every job page with its title
+  adapter: sitemap_jsonld
+  params:
+    sitemaps: ["https://careers.epfl.ch/sitemap.xml"]
+    url_regex: '/job/'
+    employer: EPFL
+    max_details: 40
+    generic_detail_limit: 25
+    generic_detail_types: [PhD, Predoc]
+  verified: "2026-12-03: site runs SAP SuccessFactors like Vienna and Helsinki; live run pending"
 
 - id: unisg_jobs
   name: University of St.Gallen jobs
@@ -613,8 +725,17 @@ sources:
   country: Finland
   type: University job portal (doctoral researcher posts)
   url: https://jobs.helsinki.fi/
-  adapter: link_only
-  verified: "2026-11-29: seen in web search"
+  coverage: All open positions of the University of Helsinki (about 60 at a time)
+  access: SAP SuccessFactors career site; sitemap.xml lists every job page with its title
+  adapter: sitemap_jsonld
+  params:
+    employer: University of Helsinki
+    sitemaps: ["https://jobs.helsinki.fi/sitemap.xml"]
+    url_regex: '/job/'
+    max_details: 40
+    generic_detail_limit: 30
+    generic_detail_types: [PhD, Predoc]
+  verified: "2026-12-03: sitemap.xml checked (62 job URLs, several doctoral researcher posts)"
 
 - id: aalto_jobs
   name: Aalto University open positions
@@ -734,12 +855,33 @@ sources:
   verified: "2026-11-29: seen in web search"
 
 - id: cnrs_emploi
-  name: CNRS jobs portal
+  name: CNRS jobs portal (RSS)
   country: France
-  type: Research organisation
+  type: Research organisation (about 1,000 laboratories)
   url: https://emploi.cnrs.fr/
-  adapter: link_only
-  verified: "Not yet checked"
+  search_url: "https://emploi.cnrs.fr/Offres.aspx"
+  coverage: Every CNRS offer, including doctoral contracts ("CDD Doctorant"), in France and abroad
+  access: Official RSS feed of all offers; robots.txt disallows only the administration and candidate areas
+  adapter: rss
+  params:
+    feeds: ["https://emploi.cnrs.fr/Rss/Offres.ashx"]
+    employer: CNRS
+    title_pattern: "^Offre d'emploi (?P<site_type>[^:]+?)\\s*:\\s*(?P<title>.+?)\\s*\\((?P<city>[^()]*?)\\s+-\\s+(?P<region>[^()]*?)\\)\\s*Ref:.*$"
+    region_country: {Etranger: "Outside France", Stranger: "Outside France"}
+  verified: "2026-12-03: robots.txt read; feed checked (RSS 2.0, about 900 offers, doctoral ones labelled CDD Doctorant)"
+
+- id: cam_jobs
+  name: University of Cambridge jobs (RSS)
+  country: United Kingdom
+  type: University job portal (includes PhD studentships)
+  url: https://www.jobs.cam.ac.uk/job/
+  coverage: Every current University of Cambridge vacancy; studentships have the category "Studentships"
+  access: Official RSS feed (format=rss); www.jobs.cam.ac.uk has no robots.txt of its own
+  adapter: rss
+  params:
+    feeds: ["https://www.jobs.cam.ac.uk/job/?format=rss"]
+    employer: University of Cambridge
+  verified: "2026-12-03: feed checked (RSS 2.0 with categories; 7 studentships among the first 21 items)"
 
 - id: apec
   name: Apec
@@ -826,6 +968,28 @@ sources:
   verified: "Not yet checked"
 
 # ============================================================ Poland
+- id: ncn_offers
+  name: NCN job offers in funded projects (baza ofert)
+  country: Poland
+  type: National research funder (National Science Centre)
+  url: https://www2.ncn.gov.pl/baza-ofert/
+  coverage: >-
+    Doctoral scholarships (stypendium doktorskie), PhD student and post-doc posts in projects funded by NCN at
+    Polish universities and institutes; descriptions mostly in English
+  access: Public list of offers with links; each offer page names the institution and the deadline
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www2.ncn.gov.pl/baza-ofert/"]
+    link_regex: 'akcja=wyswietl&id=\d+'
+    link_regex_on: url
+    base_url: https://www2.ncn.gov.pl/baza-ofert/
+    prefilter: false
+    max_details: 40
+    detail_fields:
+      employer: 'Nazwa jednostki:?\s*(.+?)\s+Nazwa stanowiska'
+      title: 'Nazwa stanowiska:?\s*(.+?)\s+Typ konkursu'
+  verified: "2026-12-03: list and an offer page checked (labels Nazwa jednostki, Nazwa stanowiska, Termin składania ofert); live run pending"
+
 - id: euraxess_pl
   name: EURAXESS Poland
   country: Poland

@@ -222,5 +222,133 @@ wr = load_workbook(reg); print(wr.sheetnames, wr["Sites by country"].max_row, wr
 cov = wr["Coverage"]
 low = [(cov.cell(r,1).value, cov.cell(r,2).value) for r in range(2, cov.max_row+1) if (cov.cell(r,2).value or 0) < 2]
 print("countries with <2 sites:", low)
+# ---------------------------------------------------------------- the field, described once
+# The professor finder's saved field (keywords and translations) is added to the position profile at run time.
+from position_scraper import field as field_link
+import yaml as _yaml
+_tmpf = Path(tempfile.mkdtemp())
+(_tmpf / "professors_config.yaml").write_text(_yaml.safe_dump({"field_profile": {
+    "keywords": ["Pharmacology", "Pharmacy"], "broad_keywords": ["Pharmacology"],
+    "translations": {"Pharmacology": {"de": ["Pharmakologie"], "fr": ["pharmacologie"], False: ["farmakologi"]},
+                     "Pharmacy": {"de": ["Pharmazie"], "it": ["farmacia"]}}}}, allow_unicode=True), encoding="utf-8")
+_field = field_link.load_field(field_link.config_path({"field_from": str(_tmpf / "professors_config.yaml")}, ROOT))
+assert _field["keywords"] == ["Pharmacology", "Pharmacy"] and "farmakologi" in _field["translations"]["Pharmacology"]
+assert field_link.load_field(_tmpf / "missing.yaml") == {}
+_tpl = _yaml.safe_load((ROOT / "profiles/_template.yaml").read_text(encoding="utf-8"))
+_tpl.update(keywords={}, negative_keywords={}, search_queries=[], require_any=[])
+_fp = Profile(_tmpf / "none.yaml", _tpl)
+_added = field_link.apply(_fp, _field)
+assert _added["keywords"] == ["Pharmacology", "Pharmacy"] and "Pharmakologie" in _added["translations"]
+assert _fp.queries == ["PhD Pharmacology", "PhD Pharmacy"], _fp.queries
+_ok = _fp.evaluate(Position("s", "S", "Doktorand (m/w/d) in der Pharmakologie", "https://x/1"))
+assert _fp.keep(_ok), (_ok.score, _ok.position_type)
+_no = _fp.evaluate(Position("s", "S", "PhD position in medieval history", "https://x/2"))
+assert not _fp.keep(_no)
+# a profile's own term that already matches a translation is not doubled; own queries stay first
+_own = Profile(FX / "management_profile.yaml")
+_n_terms = len(_own.terms)
+field_link.apply(_own, {"keywords": ["entrepreneurship"], "translations": {"entrepreneurship": ["Entrepreneurship"]}})
+assert len(_own.terms) == _n_terms and _own.queries[0] == prof.queries[0]
+assert "PhD entrepreneurship" in _own.queries or len(_own.queries) == field_link.MAX_QUERIES
+print("field link ok")
+
+# site labels: the site's own position type counts when the title names none
+assert classify(_P("x", "x", "Data-driven simulation of digital twins", "u")) == "Other"
+assert classify(_P("x", "x", "Data-driven simulation of digital twins", "u", site_type="PHD Thesis")) == "PhD"
+assert classify(_P("x", "x", "Neutron spectroscopy", "u", site_type="Scientific / postdoctoral posts")) != "PhD"
+assert classify(_P("x", "x", "Simulation moleculaire", "u", site_type="CDD Doctorant")) == "PhD"
+print("site labels ok")
+
+# ---------------------------------------------------------------- new sources (Chat 11), on saved pages
+# Each new source reads its saved page; every kept position has title, institution, country, link, source and
+# the day it was found; the same ad from two sources is merged.
+FX2 = ROOT / "test_fixtures"
+SAVED = {
+    "https://www.mpg.de/feeds/jobs.rss": "mpg_jobs.rss",
+    "https://www.helmholtz.de/helmholtzdatensaetze/news-und-presseinformationen/stellenangebote/nature-export/xml-export-nature/": "helmholtz_nature.xml",
+    "https://www.helmholtz.de/en/hochschul-jobde/": "helmholtz_hochschuljob.xml",
+    "https://emploi.cnrs.fr/Rss/Offres.ashx": "cnrs_offres.rss",
+    "https://www.jobs.cam.ac.uk/job/?format=rss": "cam_jobs.rss",
+    "https://jobrxiv.org/feed/?post_type=job_listing": "jobrxiv.rss",
+    "https://jobs.univie.ac.at/sitemap.xml": "sf_sitemap.xml",
+    "https://jobs.univie.ac.at/job/University-assistant-predoctoral/1452464233/": "sf_job_predoc.html",
+    "https://jobs.univie.ac.at/job/Prae-Doc-Pharmakologie-%26-Toxikologie/1452119833/": "sf_job_pharma.html",
+    "https://jobs.tum.de/stellen?category=doctoral": "tum_list.html",
+    "https://jobs.tum.de/stellen/201-doktorandin-pharmakologie-mwd": "tum_job_201.html",
+    "https://www2.ncn.gov.pl/baza-ofert/": "ncn_list.html",
+    "https://www2.ncn.gov.pl/baza-ofert/?akcja=wyswietl&id=234828": "ncn_offer_234828.html",
+    "https://www2.ncn.gov.pl/baza-ofert/?akcja=wyswietl&id=234830": "ncn_offer_234830.html",
+}
+
+
+class SavedHttp(Http):
+    seen = []
+
+    def get(self, url, params=None, headers=None, max_age_hours=12, check_robots=True, retries=3):
+        self.seen.append(url)
+        self.stats["requests"] += 1
+        if url in SAVED:
+            return 200, (FX2 / SAVED[url]).read_text(encoding="utf-8"), url
+        return 404, "", url
+
+
+_new_ids = ["maxplanck_jobs", "helmholtz_jobs", "cnrs_emploi", "cam_jobs", "jobrxiv", "univie_jobs", "tum_jobs",
+            "ncn_offers"]
+_srcs = [by_id[i] for i in _new_ids]
+assert all(s["adapter"] != "link_only" for s in _srcs)
+R.Http = SavedHttp
+_fp2 = Profile(_tmpf / "none.yaml", dict(_tpl))
+field_link.apply(_fp2, _field)
+_pos, _st, _ = runner.run(_srcs, _fp2, {**settings, "cache_dir": str(_tmpf / "c")}, _tmpf, log=lambda m: None)
+R.Http = orig
+_stat = {x["source"]: x for x in _st}
+for x in _st:
+    print(f"  {x['source'][:45]:45s} {x['status']:6s} read={x['read']:3d} kept={x['kept']:2d} {x['note'][:60]}")
+assert all(x["status"] == "ok" for x in _st), _st
+_by_src = {}
+for p in _pos:
+    _by_src.setdefault(p.source_id, []).append(p)
+    assert p.title and p.url.startswith("https://") and p.source_name and p.employer and p.country, p
+    assert p.first_seen, "date found"
+# Max Planck: the PhD offers are kept, the postdoc is not
+assert {p.title for p in _by_src["maxplanck_jobs"]} == {"PhD positions (m/f/d) | Pharmacology of ion channels"}
+# ... and the same ad on jobRxiv is merged into it (direct source first, the other under "Also on")
+assert _by_src["maxplanck_jobs"][0].also_on and "jobRxiv" in _by_src["maxplanck_jobs"][0].also_on[0]
+# Helmholtz: the export's own type label and deadline are used; the ad in both exports is merged
+_hz = _by_src["helmholtz_jobs"]
+assert len(_hz) == 1 and _hz[0].deadline == date(2026, 12, 31) and _hz[0].employer == "Helmholtz Munich", _hz
+assert _hz[0].country == "Germany" and _hz[0].site_type == "PhD"
+# CNRS: title split into title, city and type; post-docs and offers abroad are left out
+_cn = _by_src["cnrs_emploi"]
+assert [(p.title, p.city, p.position_type) for p in _cn] == [
+    ("Doctorant(e) en pharmacologie des canaux ioniques (H/F)", "BORDEAUX", "PhD")], _cn
+# Cambridge: the studentship, not the accounts assistant
+assert [p.title for p in _by_src["cam_jobs"]] == [
+    "AZ funded PhD Studentship (Fixed Term) in clinical pharmacology"]
+assert _by_src["cam_jobs"][0].deadline == date(2027, 1, 18)
+# jobRxiv: the country is read from the ad (Lund, Sweden); the US postdoc is dropped
+assert [(p.title, p.country) for p in _by_src["jobrxiv"]] == [("Doctoral student in Pharmacology and Biochemistry", "Sweden")]
+# University of Vienna (SuccessFactors sitemap): microdata page and a plain page; the IT job is never opened
+_uv_read = next(x for x in _st if x["source"] == by_id["univie_jobs"]["name"])["read"]
+assert _uv_read == 2 and not any("IT-Technikerin" in u for u in SavedHttp.seen), _uv_read
+assert [(p.title, p.country, p.employer) for p in _by_src["univie_jobs"]] == [
+    ("Prae Doc Pharmakologie & Toxikologie", "Austria", "University of Vienna")]
+from position_scraper.adapters.jsonld_sites import SitemapJsonLd
+_micro = {p.title: p for p in SitemapJsonLd(by_id["univie_jobs"], SavedHttp(_tmpf / "c3", "t"), _fp2, settings).fetch()}
+_m = _fp2.evaluate(_micro["University assistant predoctoral"])
+assert _m.employer == "Universität Wien" and _m.deadline == date(2026, 12, 31) and _m.city == "Wien", _m
+# TUM: list page -> job page with JobPosting data
+_tu = _by_src["tum_jobs"]
+assert [p.title for p in _tu] == ["Doktorand*in in der Pharmakologie (m/w/d)"] and _tu[0].deadline == date(2027, 1, 20)
+assert _tu[0].employer == "Technische Universität München" and _tu[0].country == "Germany"
+# NCN: offers found by their query-string links; institution, title and deadline read from the offer page
+_nc = _by_src["ncn_offers"]
+assert [(p.title, p.employer, p.country, p.deadline) for p in _nc] == [
+    ("PhD Students (2 positions) in pharmacology - SONATA BIS programme (2 stanowiska)",
+     "Instytut Medycyny Doświadczalnej i Klinicznej PAN / Mossakowski Medical Research Institute PAS, Warszawa",
+     "Poland", date(2026, 12, 30))], _nc
+assert "https://www2.ncn.gov.pl/baza-ofert/?akcja=lista&miasto=Warszawa" not in SavedHttp.seen
+print("new sources ok:", len(_pos), "positions from", len(_by_src), "sources")
+
 shutil.rmtree(tmp, ignore_errors=True)
 print("ALL OK")

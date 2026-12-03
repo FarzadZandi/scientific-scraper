@@ -4,6 +4,10 @@ request_delay_seconds: 2.0
 max_details_per_source: 60
 respect_robots_txt: true
 profile: profiles/my_field.yaml
+# Describe your field once: the keywords and translations saved by the professor finder ("Build my field")
+# are added to the profile on every run. false = use only the profile's own keywords.
+use_saved_field: true
+field_from: ../Professors/professors_config.yaml
 # europe uses the registry's European countries. all includes worldwide results.
 country_scope: europe
 output_dir: output

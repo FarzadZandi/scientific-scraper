@@ -24,7 +24,8 @@ def run(sources: list[dict], profile: Profile, settings: dict, base: Path, only:
                 default_delay=float(settings.get("request_delay_seconds", 2.0)),
                 respect_robots=bool(settings.get("respect_robots_txt", True)), log=log)
     kept_all, status = [], []
-    kinds = {s["id"]: s.get("adapter", "") for s in sources}
+    # boards that repost other sites' ads (aggregator: true) rank last when the same ad is found twice
+    kinds = {s["id"]: ("aggregator" if s.get("aggregator") else s.get("adapter", "")) for s in sources}
     for s in sources:
         if only and s["id"] not in only:
             continue

@@ -15,7 +15,7 @@ from pathlib import Path
 import requests
 import yaml
 
-from . import excel_out, registry, runner
+from . import excel_out, field as field_link, registry, runner
 from .http import Blocked, Http, resolve_cache_dir
 from .profile import Profile
 
@@ -41,17 +41,32 @@ def load_settings(path: Path) -> dict:
     return (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
 
 
-def selected_profile(args, settings, *, required=False):
+def selected_profile(args, settings, *, required=False, log=None):
+    """The position profile, with the field saved by the professor finder added (settings: use_saved_field).
+    Without a profile file the template's defaults are used when a saved field exists."""
     path = HERE / (args.profile or settings.get("profile", "profiles/my_field.yaml"))
-    if not path.is_file():
-        if required or args.profile or settings.get("profile"):
-            raise ValueError("Position profile missing. Run Setup.bat and check the profile in settings.yaml.")
+    use_field = bool(settings.get("use_saved_field", True))
+    saved = field_link.load_field(field_link.config_path(settings, HERE)) if use_field else {}
+    if path.is_file():
+        profile = Profile(path)
+    elif saved and (HERE / "profiles/_template.yaml").is_file():
+        data = yaml.safe_load((HERE / "profiles/_template.yaml").read_text(encoding="utf-8")) or {}
+        data.update(name=", ".join(saved["keywords"]), keywords={}, negative_keywords={}, search_queries=[],
+                    require_any=[])
+        profile = Profile(path, data)
+    elif required or args.profile or settings.get("profile"):
+        raise ValueError("Position profile missing. Run Setup.bat and check the profile in settings.yaml.")
+    else:
         return None
-    return Profile(path)
+    if saved:
+        field_link.apply(profile, saved)
+        if log and profile.field_note:
+            log(profile.field_note)
+    return profile
 
 
 def cmd_run(args, settings, log):
-    profile = selected_profile(args, settings, required=True)
+    profile = selected_profile(args, settings, required=True, log=log)
     sources = registry.load_sources(HERE / args.sources)
     only = [x.strip() for x in args.only.split(",")] if args.only else None
     log(f"Profile: {profile.name}")

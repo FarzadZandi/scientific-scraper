@@ -16,13 +16,14 @@ TYPE_TITLE = [
     ("PhD", [r"\bph\.?\s?d\b", r"(?<!post-)(?<!post )\bdoctoral\b", r"\bdoctorate\b", r"doktorand", r"promotionsstelle",
              r"\bpromotions?(stelle|vorhaben|studium|student|möglichkeit|moglichkeit)", r"qualifikationsstelle",
              r"stipendiat", r"doktorgrad", r"väitöskirja|vaitoskirja|tohtorikoulutettava", r"promovend",
-             r"\baio\b", r"doctorant", r"contrat doctoral", r"\bthese\b|\bthèse\b", r"dottorat|dottorand",
+             r"\baio\b", r"(?<!post-)(?<!post)(?<!post )doctorant", r"contrat doctoral", r"\bthese\b|\bthèse\b", r"dottorat|dottorand",
              r"doctorand|predoctoral|pre-doctoral|contrato predoctoral", r"doutorament|doutorand",
              r"doktorant", r"early[- ]stage researcher", r"doctoral network", r"\bstudentships?\b",
              r"\bph\.?d\.?-?(stipend|scholarship|fellow|candidate|student|position|project)"]),
     ("Predoc", [r"\bpr(e|ae|ä)[\s-]?docs?\b", r"prädoc|praedoc", r"university assistant.{0,20}(prae|pre|prä)",
                 r"universitätsassistent.{0,25}(prae|pre|prä)"]),
-    ("Postdoc", [r"post-?docs?\b", r"postdoctoral", r"post-doctoral", r"post-?doktor"]),
+    ("Postdoc", [r"post-?docs?\b", r"postdoctoral", r"post-doctoral", r"post-?doktor", r"post[- ]?doctora",
+                 r"post[- ]?dottora", r"posdoctoral", r"p\u00f3s-doutora|pos-doutora"]),
     ("Faculty", [r"\bprofessor", r"\blecturer\b", r"tenure[- ]track", r"\bw[123]\b", r"juniorprofessur",
                  r"\bprofessur", r"\bdocent\b", r"universitetslektor", r"\bassociate professor",
                  r"\bassistant professor", r"\badjunkt\b|universitetsadjunkt|\blektor\b",
@@ -55,8 +56,13 @@ def fold(s: str) -> str:
 
 STRONG_PHD = (r"ph\.?\s?d\.?[\s-]*(position|candidate|student|fellow|scholarship|studentship|researcher|project|"
               r"programme|program|stipend|place)|(?<!post-)(?<!post)\bdoctoral (candidate|student|researcher|position|"
-              r"fellow)|studentship|stipendiat|doktorand|promotionsstelle|doctorant|dottorand|doctorand|"
+              r"fellow)|studentship|stipendiat|doktorand|promotionsstelle|(?<!post-)(?<!post)doctorant|(?<!post-)(?<!post)dottorand|doctorand|"
               r"early[- ]stage researcher|doctoral network|\bph\.?\s?d\.?\s*(or|and|/|&)\s*post")
+
+
+# The site's own label for the position type (Helmholtz "PHD Thesis", CNRS "CDD Doctorant", EURAXESS "R1").
+SITE_PHD = (r"\bph\.?\s?d\b|(?<!post)(?<!post-)(?<!post )\bdoctoral|(?<!post-)(?<!post)doctorant|doktorand|dottorand|doctorand|"
+            r"first stage researcher|\br1\b|stipendiat|promovend")
 
 
 def classify(p: Position) -> str:
@@ -72,8 +78,8 @@ def classify(p: Position) -> str:
             return label
     if re.search(r"\bpromotion\b", title) and re.search(ACADEMIC_CONTEXT, p.text().lower()):
         return "PhD"
-    site = (p.site_type or "").lower()
-    if "phd" in site or "first stage researcher" in site or "r1" in site.split():
+    site = fold(p.site_type or "")
+    if re.search(SITE_PHD, site):
         return "PhD"
     head = (p.description or "")[:900].lower()
     if hits["Research assistant/associate"]:
@@ -137,8 +143,11 @@ DEADLINE_WORDS = (r"deadline|closing date|closes|close date|apply (by|before|unt
                   r"(must be (received|submitted) by|until|by)|bewerbungsfrist|bewerbungsschluss|bis (zum|spätestens)"
                   r"|bewerbungen bis|søknadsfrist|soknadsfrist|sista ansökningsdag|sista ansökningsdatum|"
                   r"ansøgningsfrist|ansogningsfrist|sluitingsdatum|reageren (kan )?tot|date limite|scadenza|plazo|"
-                  r"prazo|hakuaika päättyy|haku päättyy|application period ends|last day to apply")
-DATE_RX = (r"(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}\.?\s+[a-zäöüéûôçå]+\.?\s+\d{4}|"
+                  r"prazo|hakuaika päättyy|haku päättyy|application period ends|last day to apply|"
+                  r"termin (składania|skladania|zgłoszeń|zgloszen|nadsyłania|nadsylania)|uzávěrka|uzaverka|"
+                  r"határidő|hatarido|rok za prijavu|rok prijave|paraiškų pateikimo terminas|"
+                  r"date limite de candidature|fecha límite|fecha limite|data limite")
+DATE_RX = (r"(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{1,2}\.\s\d{1,2}\.\s\d{4}|\d{1,2}\.?\s+[a-zäöüéûôçå]+\.?\s+\d{4}|"
            r"[a-z]+\.?\s+\d{1,2},?\s+\d{4})")
 
 
@@ -174,9 +183,11 @@ def find_deadline(text: str) -> date | None:
 
 # ---------------------------------------------------------------- profile
 class Profile:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, data: dict | None = None):
         self.path = Path(path)
-        data = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
+        if data is None:
+            data = yaml.safe_load(self.path.read_text(encoding="utf-8")) or {}
+        self.field_note = ""
         self.name = data.get("name", self.path.stem)
         self.keep_types = data.get("keep_position_types",
                                    ["PhD", "Predoc", "WiMi (PhD possible)", "PhD (from text)", "Predoc (from text)"])
@@ -199,6 +210,10 @@ class Profile:
         pat = re.escape(t).replace(r"\*", r"\w*").replace(r"\?", ".").replace(r"\ ", r"[\s-]+")
         tail = "" if t.endswith("*") else r"\b"
         return re.compile(rf"\b{pat}{tail}")
+
+    def add_term(self, term: str, weight: float):
+        """Add a keyword at run time (the saved field of the professor finder, see field.py)."""
+        self.terms.append((float(weight), str(term), self._rx(term)))
 
     def _compile(self, spec) -> list[tuple[float, str, re.Pattern]]:
         out = []

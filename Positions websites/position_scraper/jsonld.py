@@ -1,4 +1,5 @@
-"""Extract schema.org JobPosting objects (JSON-LD) from job pages."""
+"""Extract schema.org JobPosting objects from job pages: JSON-LD, or microdata (itemtype/itemprop attributes,
+used by SAP SuccessFactors career sites such as the University of Vienna and Fraunhofer)."""
 from __future__ import annotations
 
 import html as htmlmod
@@ -38,6 +39,41 @@ def _is_job(d: dict) -> bool:
     return str(t).lower() == "jobposting"
 
 
+def _prop_value(el) -> str:
+    if el.name == "meta":
+        return el.get("content") or ""
+    if el.name == "time":
+        return el.get("datetime") or el.get_text(" ", strip=True)
+    if el.name in ("a", "link") and el.get("href") and not el.get_text(strip=True):
+        return el["href"]
+    return el.get("content") or el.get_text(" ", strip=True)
+
+
+def _microdata(soup) -> list[dict]:
+    """JobPosting microdata as a dict shaped like JSON-LD (enough for normalize)."""
+    out = []
+    for el in soup.find_all(attrs={"itemtype": re.compile(r"schema\.org/JobPosting", re.I)}):
+        flat = {}
+        for prop in el.find_all(attrs={"itemprop": True}):
+            for name in str(prop["itemprop"]).split():
+                if name not in flat:
+                    flat[name] = prop
+        org = flat.get("hiringOrganization")
+        org_name = ""
+        if org is not None:
+            n = org.find(attrs={"itemprop": "name"})
+            org_name = _prop_value(n) if n is not None else _prop_value(org)
+        d = {"@type": "JobPosting", "hiringOrganization": {"name": org_name},
+             "jobLocation": {"address": {k: _prop_value(flat[k]) for k in ("addressLocality", "addressRegion",
+                                                                             "addressCountry") if k in flat}}}
+        for k in ("title", "description", "datePosted", "validThrough", "employmentType", "url"):
+            if k in flat:
+                d[k] = _prop_value(flat[k]) if k != "description" else str(flat[k])
+        if d.get("title"):
+            out.append(d)
+    return out
+
+
 def job_postings(page_html: str) -> list[dict]:
     soup = BeautifulSoup(page_html, "html.parser")
     out = []
@@ -56,7 +92,7 @@ def job_postings(page_html: str) -> list[dict]:
         for d in _walk(data):
             if _is_job(d):
                 out.append(d)
-    return out
+    return out or _microdata(soup)
 
 
 def _name(x) -> str:

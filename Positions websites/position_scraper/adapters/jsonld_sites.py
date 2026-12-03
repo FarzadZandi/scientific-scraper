@@ -8,7 +8,7 @@ Configuration lives in sources.yaml, so new sites need no code.
 from __future__ import annotations
 
 import re
-from urllib.parse import quote_plus, urljoin, urlsplit
+from urllib.parse import quote_plus, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -25,6 +25,8 @@ UK_REGION_WORDS = ("england", "london", "wales", "scotland", "northern ireland",
 
 
 class JsonLdListing(Adapter):
+    """List or search pages -> job links -> job pages with JobPosting data (JSON-LD or microdata).
+    params.employer is used when a job page names none."""
     kind = "jsonld_listing"
 
     def _listing_urls(self) -> list[tuple[str, str]]:
@@ -69,7 +71,10 @@ class JsonLdListing(Adapter):
             new = 0
             for a in soup.find_all("a", href=True):
                 href = a["href"].split("#")[0]
-                path = urlsplit(href).path if href.startswith("http") else href.split("?")[0]
+                if self.params.get("link_regex_on") == "url":      # sites whose job links differ only in the query
+                    path = urljoin(base, href)
+                else:
+                    path = urlsplit(href).path if href.startswith("http") else href.split("?")[0]
                 if link_rx.search(path):
                     full = urljoin(base, href)
                     text = " ".join(a.get_text(" ").split())
@@ -95,7 +100,8 @@ class JsonLdListing(Adapter):
             for url, title in found.items():
                 if url in primary:
                     continue
-                slug = urlsplit(url).path.rsplit("/", 1)[-1].replace("-", " ")
+                parts = [x for x in urlsplit(url).path.split("/") if x]
+                slug = unquote(max(parts, key=len) if parts else "").replace("-", " ")
                 if classify(self.pos(title=title or slug, url=url)) in generic_types:
                     fallback.append((url, title))
                     if len(fallback) == spare:
@@ -124,14 +130,24 @@ class JsonLdListing(Adapter):
                     else:
                         country = infer_country(j["employer"], j["city"], j["title"], j["description"]) or \
                             f"{region} (country not stated)"
-                out.append(self.pos(title=j["title"] or anchor, url=u, employer=j["employer"],
+                out.append(self.pos(title=j["title"] or anchor, url=u,
+                                    employer=j["employer"] or self.params.get("employer", ""),
                                     country=country, city=j["city"], posted=j["posted"],
                                     deadline=j["deadline"], description=j["description"],
                                     site_type=j["employment_type"]))
             elif anchor:
                 soup = BeautifulSoup(html, "html.parser")
                 main = soup.find("main") or soup.body or soup
-                out.append(self.pos(title=anchor, url=u, description=" ".join(main.get_text(" ").split())[:6000],
+                text = " ".join(main.get_text(" ").split())
+                # detail_fields: {field: regex with one group} for job pages without JobPosting data
+                found_fields = {}
+                for key, rx in (self.params.get("detail_fields") or {}).items():
+                    m = re.search(rx, text, re.S)
+                    if m:
+                        found_fields[key] = " ".join(m.group(1).split())
+                out.append(self.pos(title=found_fields.get("title") or anchor, url=u, description=text[:6000],
+                                    employer=found_fields.get("employer") or self.params.get("employer", ""),
+                                    city=found_fields.get("city", ""),
                                     country=self.source.get("country_name", "")))
         return out
 
@@ -162,7 +178,10 @@ class SitemapJsonLd(JsonLdListing):
                 sitemaps.extend(l for l in locs if not inc or re.search(inc, l))
                 continue
             for loc in locs:
+                loc = loc.replace("&amp;", "&")
                 if url_rx.search(loc):
-                    slug = urlsplit(loc).path.rsplit("/", 1)[-1].replace("-", " ")
-                    found[loc] = slug
+                    # the longest path segment holds the title (jobs.ac.uk ends with it, SuccessFactors puts an id after it)
+                    parts = [x for x in urlsplit(loc).path.split("/") if x]
+                    slug = max(parts, key=len) if parts else ""
+                    found[loc] = unquote(slug).replace("-", " ").replace("_", " ")
         return self._details(found)

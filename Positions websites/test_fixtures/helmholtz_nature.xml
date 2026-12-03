@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<jobs>
+<job>
+<requisitionNumber>15196570</requisitionNumber>
+<referenceId>2026-263</referenceId>
+<employerName>Forschungszentrum Jülich</employerName>
+<employerUrl>https://www.fz-juelich.de</employerUrl>
+<title>PhD Position in Data-Driven Simulation and Digital Twins</title>
+<description><![CDATA[<p>Join our institute for energy research. You will do a <strong>PhD</strong> in simulation.</p>]]></description>
+<applicationUrl>https://www.fz-juelich.de/en/careers/jobs/2026-263</applicationUrl>
+<createdOn>2026-11-20</createdOn>
+<expiresOn>2027-01-31</expiresOn>
+<jobType>Internship</jobType>
+<qualifications>Master</qualifications>
+<discipline>Physics</discipline>
+<employment><hours>Part time</hours><duration>3 years</duration></employment>
+<addresses><address><city>Jülich</city><country>Germany</country></address></addresses>
+</job>
+<job>
+<requisitionNumber>15196768</requisitionNumber>
+<employerName>Helmholtz Munich</employerName>
+<title>PhD Candidate (f/m/x) Spatial Metabolomics in Pharmacology</title>
+<description><![CDATA[<p>Doctoral project in pharmacology and metabolomics.</p>]]></description>
+<applicationUrl>https://jobs.helmholtz-muenchen.de/jobposting/abc123?ref=helmholtz</applicationUrl>
+<createdOn>2026-11-25</createdOn>
+<expiresOn>2026-12-31</expiresOn>
+<jobType>PhD</jobType>
+<addresses><address><city>Neuherberg</city><country>Germany</country></address></addresses>
+</job>
+<job>
+<requisitionNumber>15128180</requisitionNumber>
+<employerName>CISPA Helmholtz Center for Information Security</employerName>
+<title>Postdoctoral Researchers</title>
+<description><![CDATA[<p>Postdoc positions.</p>]]></description>
+<applicationUrl>https://cispa.de/jobs/1</applicationUrl>
+<createdOn>2026-10-01</createdOn>
+<expiresOn>2027-03-01</expiresOn>
+<jobType>Postdoctoral</jobType>
+<addresses><address><city>Saarbrücken</city><country>Germany</country></address></addresses>
+</job>
+</jobs>

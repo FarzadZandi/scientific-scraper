@@ -10,8 +10,8 @@ from .store import url_key
 
 GENDER = r"\((m|w|d|f|x|div|all genders|m/w/d|w/m/d|f/m/x|m/f/d|f/m/d|m/f/x|all)[^)]{0,12}\)"
 # preferred source when the same ad appears twice: direct and national sources first
-PRIORITY = {"jobbnorge": 1, "ba_jobsuche": 3, "jobtech": 2, "rss": 1, "jsonld_listing": 2,
-            "sitemap_jsonld": 2, "euraxess": 3, "html_css": 2}
+PRIORITY = {"jobbnorge": 1, "ba_jobsuche": 3, "jobtech": 2, "rss": 1, "xml_jobs": 1, "jsonld_listing": 2,
+            "sitemap_jsonld": 2, "euraxess": 3, "html_css": 2, "aggregator": 4}
 
 
 def norm_title(t: str) -> str:
