@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 
 from ..geo import infer_country
 from ..http import Blocked
-from ..jsonld import html_to_text
+from ..jsonld import html_to_text, job_postings, normalize
 from ..profile import parse_date
 from .base import Adapter
 
@@ -26,6 +26,9 @@ class Rss(Adapter):
                      "Offre d'emploi CDD Doctorant : <title> (<city> - <region>) Ref:..." (CNRS)
       region_country: {region: country} for regions that name a country (CNRS "Etranger" = abroad)
       infer_country: true = read the country from employer, city and text (boards that cover many countries)
+      employer_from_title: false = do not use the feed's title as the employer (boards with many employers)
+      detail_jsonld: true = open the ad pages of likely matches (title pre-filter, max_details) and take employer,
+                     place, deadline and text from their JobPosting data; prefilter_needs_type as in jsonld_listing
     Item categories become the site's own position type (used when the title names none)."""
     kind = "rss"
 
@@ -62,8 +65,9 @@ class Rss(Adapter):
                 self.feed_status[url] = "not a feed"
                 continue
             chan = (feed.feed or {}).get("title", "")
-            emp = extra.get("employer") or self.params.get("employer") or re.sub(
-                r"^(nya lediga jobb hos|lediga jobb (vid|hos)|vacancies at|jobs at)\s+", "", chan, flags=re.I).strip()
+            emp = extra.get("employer") or self.params.get("employer") or ("" if self.params.get(
+                "employer_from_title") is False else re.sub(
+                r"^(nya lediga jobb hos|lediga jobb (vid|hos)|vacancies at|jobs at)\s+", "", chan, flags=re.I).strip())
             country = extra.get("country") or self.source.get("country_name", "")
             self.feed_status[url] = f"ok ({len(feed.entries)} items)"
             for e in feed.entries:
@@ -72,7 +76,8 @@ class Rss(Adapter):
                     posted = date(*e.published_parsed[:3])
                 elif getattr(e, "updated_parsed", None):
                     posted = date(*e.updated_parsed[:3])
-                desc = html_to_text(e.get("summary") or e.get("description") or "")
+                content = (e.get("content") or [{}])[0].get("value", "") if e.get("content") else ""
+                desc = html_to_text(content or e.get("summary") or e.get("description") or "")
                 link = (e.get("link") or "").strip()
                 if rewrite and len(rewrite) == 2:
                     link = re.sub(rewrite[0], rewrite[1], link)
@@ -92,7 +97,29 @@ class Rss(Adapter):
                     item_country = infer_country(item_emp, city, title, desc[:3000]) or item_country
                 out.append(self.pos(title=title, url=link, employer=item_emp, country=item_country, city=city,
                                     posted=posted, description=desc, site_type=tags[:200]))
+        if self.params.get("detail_jsonld"):
+            self._details(out)
         return out
+
+    def _details(self, items):
+        """Fill employer, place, deadline and text from the JobPosting data of the likely matches' ad pages."""
+        need_type = bool(self.params.get("prefilter_needs_type", True))
+        todo = [p for p in items if p.url and self.looks_relevant(p.title, need_type=need_type)][: self.max_details]
+        for p in todo:
+            try:
+                status, html, _ = self.http.get(p.url, max_age_hours=24 * 14)
+            except Exception:  # a refused or failing ad page leaves the feed data as it is
+                continue
+            jobs = job_postings(html) if status == 200 else []
+            if not jobs:
+                continue
+            j = normalize(jobs[0])
+            p.employer = j["employer"] or p.employer
+            p.city = j["city"] or p.city
+            p.deadline = j["deadline"] or p.deadline
+            p.description = j["description"] or p.description
+            if j["country"]:
+                p.country = j["country"]
 
 
 class HtmlCss(Adapter):

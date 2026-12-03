@@ -39,14 +39,14 @@ sources:
   search_url: "https://euraxess.ec.europa.eu/jobs/search?f%5B0%5D=positions%3Aphp_positions&sort%5Bname%5D=created&sort%5Bdirection%5D=DESC"
   coverage: All fields, about 1,000 open PhD offers at any time, every EURAXESS country
   access: >-
-    Not readable by a script: robots.txt disallows every URL with a query string (Disallow: /*?) and
-    every page under /jobs/ (Disallow: /jobs/*), so neither searches nor job pages may be fetched.
-    The reader (adapter: euraxess) is kept in the code in case this changes.
+    robots.txt changed by 3 Dec 2026: job pages under /jobs and plain list pages (/jobs/search?page=N) are now
+    allowed; any other query (filters, searches) is still disallowed. The reader is ready for the plain pages
+    (plain_pages: true) but stays off until HQ decides (the task keeps EURAXESS as links without an official feed or API).
   adapter: link_only
-  why_not: robots.txt disallows searches and job pages
-  params: {positions: php_positions, max_pages: 110, max_details: 80}
+  why_not: kept as links by decision; no official feed or API (robots.txt now allows plain list pages)
+  params: {plain_pages: true, max_pages: 60, max_details: 60}
   notes: Use the search links, or make a free EURAXESS account and save a search to get e-mail alerts.
-  verified: "2026-11-29: robots.txt read in full (blocks /jobs/* and /*?); first live run refused"
+  verified: "2026-12-03: robots.txt read from the owner's PC: Allow /jobs, Allow /jobs/search?page=, Disallow /*?"
 
 - id: academicpositions
   name: Academic Positions
@@ -67,7 +67,7 @@ sources:
     link_regex: '^/ad/[^/]+/\d{4}/[^/]+/\d+$'
     base_url: https://academicpositions.com
     max_details: 80
-  verified: "2026-11-29: list cards and JobPosting data checked in a browser; scripts get HTTP 403 (live run)"
+  verified: "2026-12-03: source check from the owner's PC: HTTP 403 with a Cloudflare challenge"
 
 - id: jobs_ac_uk
   name: jobs.ac.uk
@@ -85,7 +85,7 @@ sources:
     max_details: 80
     generic_detail_limit: 12
     infer_country: true      # the site labels non-UK ads "Europe"; the country is read from employer and text
-  verified: "2026-11-29: live run read 62 ads; a later limited check read 2 title-only candidates"
+  verified: "2026-12-03 live run: sitemap.xml did not answer with 200 (0 ads read); reason checked in round 2"
 
 - id: findaphd
   name: FindAPhD
@@ -94,10 +94,10 @@ sources:
   url: https://www.findaphd.com/phds/
   search_url: "https://www.findaphd.com/phds/?Keywords={query}"
   coverage: Funded PhD projects worldwide, strongest for the UK and Ireland
-  access: Bot protection blocks automated requests
+  access: robots.txt disallows the PhD search pages for general user agents; the site also has bot protection
   adapter: link_only
-  why_not: bot protection refuses scripts (HTTP 403)
-  verified: "2026-11-29: returns a bot challenge (HTTP 403) to automated browsers"
+  why_not: robots.txt disallows it; bot protection
+  verified: "2026-12-03: source check from the owner's PC: robots.txt disallows /phds/"
 
 - id: nature_careers
   name: Nature Careers
@@ -227,7 +227,11 @@ sources:
   params:
     feeds: ["https://jobrxiv.org/feed/?post_type=job_listing"]
     infer_country: true
-  verified: "2026-12-03: robots.txt read (only WordPress admin and shop paths disallowed); feed checked (RSS 2.0)"
+    employer_from_title: false
+    detail_jsonld: true
+    prefilter_needs_type: true
+    max_details: 25
+  verified: "2026-12-03 live run: 100 ads read, 29 doctoral, 25 with a European country; ad pages carry JobPosting data"
 
 - id: academicjobs_com
   name: AcademicJobs.com
@@ -257,7 +261,7 @@ sources:
     max_details: 80
     generic_detail_limit: 8
     generic_detail_types: [PhD, Predoc, "WiMi (PhD possible)"]
-  verified: "2026-11-29: category and robots.txt checked; limited live test read a title-only candidate"
+  verified: "2026-12-03 live run: 30 ads read, 14 doctoral, 29 with deadline"
 
 - id: ba_jobsuche
   name: Bundesagentur fuer Arbeit, Jobsuche (Agentur fuer Arbeit)
@@ -283,10 +287,18 @@ sources:
 - id: leibniz_jobs
   name: Leibniz Association job portal
   country: Germany
-  type: Research organisation (ZEW, IfW, DIW, ifo, IWH, RWI and others)
+  type: Research organisation (96 Leibniz institutes, incl. ZEW, IfW, DIW, ifo, IWH, RWI)
   url: https://www.leibniz-gemeinschaft.de/karriere/stellenportal
-  adapter: link_only
-  verified: "Not yet checked"
+  coverage: All jobs of the Leibniz institutes in one list (title, institute, link)
+  access: Server-rendered list; robots.txt allows it. The list shows title and institute; the ad itself is one click away.
+  adapter: html_css
+  params:
+    listing_urls: ["https://www.leibniz-gemeinschaft.de/karriere/stellenportal"]
+    item: "li.listing-item"
+    title: "h4 a"
+    link: "h4 a[href]"
+    employer: "p.mono-i1"
+  verified: "2026-12-03 source check: list read from the owner's PC (83 jobs); live run of the reader pending"
 
 - id: tum_jobs
   name: TUM job board, doctoral positions
@@ -303,22 +315,21 @@ sources:
     base_url: https://jobs.tum.de
     prefilter: false
     max_details: 40
-  verified: "2026-12-03: list pages seen (categories doctoral and scientific); live run pending"
+  verified: "2026-12-03 live run: 36 ads read, 24 doctoral, all with deadline (JobPosting data)"
 - id: de_institute_feeds
   name: German universities and institutes with job feeds (RSS)
   country: Germany
   type: University and institute job feeds
   url: https://uol.de/en/jobs/rss-feeds
-  coverage: University of Oldenburg (research staff), DKFZ Heidelberg, Helmholtz-Zentrum Berlin, MPI-CBG Dresden
+  coverage: University of Oldenburg (research staff, Atom), DKFZ Heidelberg, MPI-CBG Dresden (Helmholtz centres come through the Helmholtz export)
   access: Each site publishes its job list as an RSS feed for readers
   adapter: rss
   params:
     feeds:
       - {url: "https://uol.de/en/jobs/rss?kat=w", employer: University of Oldenburg}
       - {url: "https://www.dkfz.de/xml/rssfeed/2.0/jobs.php", employer: German Cancer Research Center (DKFZ)}
-      - {url: "https://www.helmholtz-berlin.de/pubbin/rss/jobs", employer: Helmholtz-Zentrum Berlin}
       - {url: "https://www.mpi-cbg.de/jobs-feed", employer: MPI of Molecular Cell Biology and Genetics}
-  verified: "2026-12-03: the four feeds seen in web search (RSS 2.0); live run pending"
+  verified: "2026-12-03 live run: 3 feeds ok, 26 ads, 13 doctoral (the Helmholtz-Zentrum Berlin feed answered 404 and was removed)"
 
 - id: maxplanck_jobs
   name: Max Planck Society job offers (RSS)
@@ -331,7 +342,7 @@ sources:
   params:
     feeds: ["https://www.mpg.de/feeds/jobs.rss"]
     employer: Max Planck Society
-  verified: "2026-12-03: robots.txt read (no rules); feed checked (RSS 2.0, 30 items, 6 PhD offers)"
+  verified: "2026-12-03 live run: 30 offers read, 6 doctoral; robots.txt has no rules"
 
 - id: fraunhofer_jobs
   name: Fraunhofer job portal
@@ -351,7 +362,7 @@ sources:
     max_details: 40
     generic_detail_limit: 10
     generic_detail_types: [PhD, Predoc, "WiMi (PhD possible)"]
-  verified: "2026-12-03: robots.txt read; sitemap.xml checked (job URLs with titles)"
+  verified: "2026-12-03 live run: sitemap lists 742 jobs; 10 doctoral-looking job pages read (JobPosting data)"
 
 - id: helmholtz_jobs
   name: Helmholtz Association job export (XML)
@@ -372,7 +383,7 @@ sources:
                  description: description, site_type: jobType}
       - url: "https://www.helmholtz.de/en/hochschul-jobde/"
         fields: {title: title, url: url, employer: institute, city: location, site_type: position}
-  verified: "2026-12-03: robots.txt read (Disallow URLs with ?, crawl-delay 30); both exports checked (172 jobs, 25 PhD theses)"
+  verified: "2026-12-03 live run: 297 jobs read from the two exports, 95 doctoral, 85 with deadline; 30 s crawl delay kept"
 
 - id: jobvector
   name: jobvector
@@ -426,7 +437,7 @@ sources:
     max_details: 45
     generic_detail_limit: 35
     generic_detail_types: [PhD, Predoc, "WiMi (PhD possible)"]
-  verified: "2026-12-03: sitemap.xml checked (103 job URLs)"
+  verified: "2026-12-03 live run: sitemap lists 103 jobs; 32 pages read (28 doctoral, JobPosting microdata)"
 
 - id: ams_jobs
   name: AMS alle jobs (Arbeitsmarktservice)
@@ -451,8 +462,16 @@ sources:
   country: Switzerland
   type: National research job portal
   url: https://www.myscience.ch/jobs
-  adapter: link_only
-  verified: "2026-11-29: seen in web search"
+  coverage: Latest research jobs at Swiss universities, hospitals and institutes (PhD, postdoc, faculty)
+  access: Server-rendered list; job pages carry JobPosting microdata; robots.txt allows both
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.myscience.ch/jobs"]
+    link_regex: '^/jobs/id\d+'
+    base_url: https://www.myscience.ch
+    prefilter: false
+    max_details: 20
+  verified: "2026-12-03 source check: list (14 jobs) and a PhD job page with JobPosting data read from the owner's PC"
 
 - id: ethz_jobs
   name: ETH Zurich open positions
@@ -468,7 +487,7 @@ sources:
     title: ".job-ad__item__title"
     link: "a.job-ad__item__link[href*='/job/view/']"
     employer: ".job-ad__item__company"
-  verified: "2026-11-29: live scripts read 138 listing ads and kept one with a robotics profile"
+  verified: "2026-12-03 live run: 147 ads read, 49 doctoral"
 
 - id: epfl_jobs
   name: EPFL careers
@@ -485,7 +504,7 @@ sources:
     max_details: 40
     generic_detail_limit: 25
     generic_detail_types: [PhD, Predoc]
-  verified: "2026-12-03: site runs SAP SuccessFactors like Vienna and Helsinki; live run pending"
+  verified: "2026-12-03 live run: sitemap lists 88 jobs; 16 pages read (13 doctoral, JobPosting data)"
 
 - id: unisg_jobs
   name: University of St.Gallen jobs
@@ -527,7 +546,43 @@ sources:
     link_regex: '^/en/jobs/\d+/'
     base_url: https://www.academictransfer.com
     max_details: 60
-  verified: "2026-11-29: search page links checked; job pages use JSON-LD WebPage/mainEntity"
+  verified: "2026-12-03 live run: 17 ads read, 11 doctoral (robots.txt crawl delay: about 4 minutes)"
+
+- id: uva_jobs
+  name: University of Amsterdam vacancies
+  country: Netherlands
+  type: University job portal
+  url: https://werkenbij.uva.nl/en/vacancies
+  coverage: All UvA vacancies (PhD, postdoc, staff); job pages carry JobPosting data with deadline
+  access: Server-rendered list; robots.txt allows list and job pages
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://werkenbij.uva.nl/en/vacancies"]
+    link_regex: '^/en/vacancies/[a-z0-9-]+-\d+$'
+    base_url: https://werkenbij.uva.nl
+    employer: University of Amsterdam
+    max_details: 30
+    generic_detail_limit: 20
+    generic_detail_types: [PhD, Predoc]
+  verified: "2026-12-03 source check: list (10 vacancies) and a job page with JobPosting data read from the owner's PC"
+
+- id: uu_jobs
+  name: Utrecht University jobs
+  country: Netherlands
+  type: University job portal
+  url: https://www.uu.nl/en/organisation/working-at-utrecht-university/jobs
+  coverage: All Utrecht University vacancies; job pages carry JobPosting data with deadline
+  access: Server-rendered list; robots.txt allows list and job pages
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.uu.nl/en/organisation/working-at-utrecht-university/jobs"]
+    link_regex: '^/en/organisation/working-at-utrecht-university/jobs/[a-z0-9-]+$'
+    base_url: https://www.uu.nl
+    employer: Utrecht University
+    max_details: 30
+    generic_detail_limit: 20
+    generic_detail_types: [PhD, Predoc]
+  verified: "2026-12-03 source check: list (19 links) and a PhD job page with JobPosting data read from the owner's PC"
 
 - id: nationalevacaturebank
   name: Nationale Vacaturebank
@@ -663,7 +718,7 @@ sources:
   params:
     queries: [doktorand, "doktorand företagsekonomi", "doktorand entreprenörskap", "doktorand innovation",
               "doktorand industriell ekonomi", "doktorand nationalekonomi", "PhD student", "doctoral student"]
-  verified: "2026-11-29: API response checked"
+  verified: "2026-12-03 live run: 211 ads read, 120 doctoral, all with deadline"
 
 - id: varbi_universities
   name: Swedish universities on Varbi (RSS)
@@ -692,7 +747,7 @@ sources:
   notes: >-
     SLU, Malmo, Orebro, Linnaeus, Malardalen, Skovde, Boras, Gavle, BTH, Dalarna and Sodertorn are not
     on Varbi (their addresses answer 404); their ads reach Platsbanken, which the JobTech reader covers.
-  verified: "2026-11-29: all 13 feeds answer; the Lulea and Jonkoping feeds were empty that day"
+  verified: "2026-12-03 live run: 13/13 feeds ok, 484 ads read, 113 doctoral"
 
 # ============================================================ Norway
 - id: jobbnorge
@@ -703,7 +758,7 @@ sources:
   coverage: Nearly all Norwegian PhD (stipendiat) posts (UiO, NTNU, UiB, UiT, NHH, BI, UiS, UiA, Nord)
   access: Public API publicapi.jobbnorge.no/v1/jobs (all current ads in one list)
   adapter: jobbnorge
-  verified: "2026-11-29: API response checked (1,147 ads, 119 PhD)"
+  verified: "2026-12-03 live run: 1,126 ads read, 109 doctoral, 883 with deadline"
 
 - id: nav_arbeidsplassen
   name: NAV arbeidsplassen
@@ -744,15 +799,26 @@ sources:
     max_details: 40
     generic_detail_limit: 30
     generic_detail_types: [PhD, Predoc]
-  verified: "2026-12-03: sitemap.xml checked (62 job URLs, several doctoral researcher posts)"
+  verified: "2026-12-03 live run: sitemap lists 63 jobs; 16 doctoral pages read (JobPosting data)"
 
 - id: aalto_jobs
   name: Aalto University open positions
   country: Finland
-  type: University job portal
+  type: University job portal (doctoral researcher posts)
   url: https://www.aalto.fi/en/open-positions
-  adapter: link_only
-  verified: "Not yet checked"
+  coverage: All Aalto open positions; doctoral researchers are listed as "Doctoral Researcher"
+  access: Server-rendered list (12 per page); job pages give title, unit and "Application closes on"
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.aalto.fi/en/open-positions", "https://www.aalto.fi/en/open-positions?page=1",
+                   "https://www.aalto.fi/en/open-positions?page=2"]
+    link_regex: '^/en/open-positions/[a-z0-9-]+$'
+    base_url: https://www.aalto.fi
+    employer: Aalto University
+    max_details: 25
+    generic_detail_limit: 20
+    generic_detail_types: [PhD, Predoc]
+  verified: "2026-12-03 source check: list and a job page read from the owner's PC; live run of the reader pending"
 
 - id: tyomarkkinatori
   name: Tyomarkkinatori (Job Market Finland)
@@ -879,7 +945,42 @@ sources:
     employer: CNRS
     title_pattern: "^Offre d'emploi (?P<site_type>[^:]+?)\\s*:\\s*(?P<title>.+?)\\s*\\((?P<city>[^()]*?)\\s+-\\s+(?P<region>[^()]*?)\\)\\s*Ref:.*$"
     region_country: {Etranger: "Outside France", Stranger: "Outside France"}
-  verified: "2026-12-03: robots.txt read; feed checked (RSS 2.0, about 900 offers, doctoral ones labelled CDD Doctorant)"
+  verified: "2026-12-03 live run: 498 offers read, 53 doctoral (CDD Doctorant)"
+
+- id: csp_doctorat
+  name: Choisir le service public, doctoral contracts
+  country: France
+  type: French public-service job portal (state universities and research bodies post here)
+  url: https://choisirleservicepublic.gouv.fr/nos-offres/filtres/mot-cles/doctorant/
+  search_url: "https://choisirleservicepublic.gouv.fr/nos-offres/filtres/mot-cles/{query}/"
+  coverage: Doctoral contract offers ("Doctorant") of CNRS, universities and other public employers
+  access: Server-rendered result list; offer pages carry JobPosting data; robots.txt allows both
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://choisirleservicepublic.gouv.fr/nos-offres/filtres/mot-cles/doctorant/"]
+    link_regex: '^/offre-emploi/'
+    base_url: https://choisirleservicepublic.gouv.fr
+    prefilter: false
+    max_details: 25
+  verified: "2026-12-03 source check: list (20 doctoral offers) and an offer page with JobPosting data read from the owner's PC"
+
+- id: inria_jobs
+  name: Inria job offers
+  country: France
+  type: Research organisation (computer science and applied mathematics)
+  url: https://jobs.inria.fr/public/classic/fr/offres
+  coverage: All Inria offers on one page (PhD positions, post-docs, engineers, staff)
+  access: Server-rendered list; offer pages give the deadline ("Date limite pour postuler"); robots.txt allows both
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://jobs.inria.fr/public/classic/fr/offres"]
+    link_regex: '^/public/classic/fr/offres/\d{4}-\d+$'
+    base_url: https://jobs.inria.fr
+    employer: Inria
+    max_details: 40
+    generic_detail_limit: 30
+    generic_detail_types: [PhD]
+  verified: "2026-12-03 source check: list (118 offers, 47 PhD-like) and an offer page read from the owner's PC"
 
 - id: cam_jobs
   name: University of Cambridge jobs (RSS)
@@ -892,7 +993,7 @@ sources:
   params:
     feeds: ["https://www.jobs.cam.ac.uk/job/?format=rss"]
     employer: University of Cambridge
-  verified: "2026-12-03: feed checked (RSS 2.0 with categories; 7 studentships among the first 21 items)"
+  verified: "2026-12-03 live run: 174 jobs read, 41 doctoral or studentships, 49 with a closing date"
 
 - id: apec
   name: Apec
@@ -987,8 +1088,11 @@ sources:
   coverage: >-
     Doctoral scholarships (stypendium doktorskie), PhD student and post-doc posts in projects funded by NCN at
     Polish universities and institutes; descriptions mostly in English
-  access: Public list of offers with links; each offer page names the institution and the deadline
-  adapter: jsonld_listing
+  access: >-
+    The list answers scripts with an Imperva Incapsula challenge page (bot protection), so it stays a link.
+    The settings below would work if that changes.
+  adapter: link_only
+  why_not: bot protection (Incapsula challenge)
   params:
     listing_urls: ["https://www2.ncn.gov.pl/baza-ofert/"]
     link_regex: 'akcja=wyswietl&id=\d+'
@@ -999,7 +1103,7 @@ sources:
     detail_fields:
       employer: 'Nazwa jednostki:?\s*(.+?)\s+Nazwa stanowiska'
       title: 'Nazwa stanowiska:?\s*(.+?)\s+Typ konkursu'
-  verified: "2026-12-03: list and an offer page checked (labels Nazwa jednostki, Nazwa stanowiska, Termin składania ofert); live run pending"
+  verified: "2026-12-03 live run: the list answered with an Incapsula challenge page (no offers)"
 
 - id: euraxess_pl
   name: EURAXESS Poland
@@ -1034,6 +1138,23 @@ sources:
   verified: "Not yet checked"
 
 # ============================================================ Central and Eastern Europe
+- id: muni_jobs
+  name: Masaryk University vacancies
+  country: Czechia
+  type: University job portal (incl. Ph.D. fellowships)
+  url: https://www.muni.cz/en/about-us/careers/vacancies
+  coverage: Masaryk University (Brno) vacancies in English, including Ph.D. fellowships
+  access: Server-rendered list; job pages give the deadline; robots.txt allows both
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.muni.cz/en/about-us/careers/vacancies"]
+    link_regex: '^/en/about-us/careers/vacancies/\d+$'
+    base_url: https://www.muni.cz
+    employer: Masaryk University
+    prefilter: false
+    max_details: 15
+  verified: "2026-12-03 source check: list (10 vacancies) and a Ph.D. fellowship page read from the owner's PC"
+
 - id: jobs_cz
   name: Jobs.cz
   country: Czechia

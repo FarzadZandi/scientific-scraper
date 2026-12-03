@@ -35,6 +35,9 @@ def _facets(params: dict) -> list[str]:
 
 
 def list_url(params: dict, page: int) -> str:
+    if params.get("plain_pages"):
+        # since Dec 2026 robots.txt allows /jobs/search?page=N (no other query) and the job pages under /jobs
+        return f"{BASE}/jobs/search" + (f"?page={page}" if page else "")
     q = "&".join(f"f%5B{i}%5D={quote(v, safe='')}" for i, v in enumerate(_facets(params)))
     q += "&sort%5Bname%5D=created&sort%5Bdirection%5D=DESC"
     if page:
@@ -138,7 +141,8 @@ class Euraxess(Adapter):
         for r in items:
             p = self.pos(title=r["title"], url=r["url"], employer=r["employer"], country=r["country"],
                          city=r["city"], posted=r["posted"], deadline=r["deadline"],
-                         description=r["description"], site_type=r["profile"] + " PhD Positions",
+                         description=r["description"],
+                         site_type=r["profile"] if self.params.get("plain_pages") else r["profile"] + " PhD Positions",
                          site_fields=r["fields"])
             positions.append(p)
         # detail pages for the promising ones

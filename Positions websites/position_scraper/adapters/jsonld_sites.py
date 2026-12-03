@@ -15,7 +15,7 @@ from bs4 import BeautifulSoup
 from ..http import Blocked
 from ..jsonld import job_postings, normalize
 from ..geo import infer_country, normalize_country
-from ..profile import classify
+from ..profile import classify, find_deadline
 from .base import Adapter
 
 # jobs.ac.uk gives addressCountry "United Kingdom" for every ad and puts "Europe" in addressRegion for
@@ -147,7 +147,7 @@ class JsonLdListing(Adapter):
                         found_fields[key] = " ".join(m.group(1).split())
                 out.append(self.pos(title=found_fields.get("title") or anchor, url=u, description=text[:6000],
                                     employer=found_fields.get("employer") or self.params.get("employer", ""),
-                                    city=found_fields.get("city", ""),
+                                    city=found_fields.get("city", ""), deadline=find_deadline(text),
                                     country=self.source.get("country_name", "")))
         return out
 

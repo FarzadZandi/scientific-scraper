@@ -111,10 +111,12 @@ def normalize(job: dict) -> dict:
     if isinstance(addr, str):
         addr = {"addressLocality": addr}
     addr = addr or {}
-    country = addr.get("addressCountry")
+    if not addr.get("addressLocality") and job.get("addressLocality"):     # some sites put it at the top level
+        addr = {**addr, "addressLocality": job.get("addressLocality")}
+    country = addr.get("addressCountry") or job.get("addressCountry")
     return {
         "title": html_to_text(str(job.get("title") or ""), 300),
-        "description": html_to_text(str(job.get("description") or "")),
+        "description": html_to_text(str(job.get("description") or job.get("Description") or "")),
         "employer": _name(job.get("hiringOrganization")),
         "city": str(addr.get("addressLocality") or ""),
         "country": _name(country) if isinstance(country, (dict, list)) else str(country or ""),

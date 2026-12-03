@@ -278,6 +278,22 @@ SAVED = {
     "https://www2.ncn.gov.pl/baza-ofert/": "ncn_list.html",
     "https://www2.ncn.gov.pl/baza-ofert/?akcja=wyswietl&id=234828": "ncn_offer_234828.html",
     "https://www2.ncn.gov.pl/baza-ofert/?akcja=wyswietl&id=234830": "ncn_offer_234830.html",
+    # Chat 11, round 2: pages saved by the source check on the owner's PC (cut down)
+    "https://werkenbij.uva.nl/en/vacancies": "uva_list.html",
+    "https://werkenbij.uva.nl/en/vacancies/postdoctoral-researcher-in-molecular-plant-pathology-netherlands-15695": "uva_job.html",
+    "https://www.uu.nl/en/organisation/working-at-utrecht-university/jobs": "uu_list.html",
+    "https://www.uu.nl/en/organisation/working-at-utrecht-university/jobs/phd-position-in-number-theory": "uu_job.html",
+    "https://choisirleservicepublic.gouv.fr/nos-offres/filtres/mot-cles/doctorant/": "csp_list.html",
+    "https://choisirleservicepublic.gouv.fr/offre-emploi/doctorant-hf-etude-de-differentes-technologies-pcb-pour-lelectronique-de-puissance-modulaire-plus-sou-reference-UMR5269-CATPIC-010/": "csp_job.html",
+    "https://jobs.inria.fr/public/classic/fr/offres": "inria_list.html",
+    "https://jobs.inria.fr/public/classic/fr/offres/2026-10501": "inria_job.html",
+    "https://www.muni.cz/en/about-us/careers/vacancies": "muni_list.html",
+    "https://www.muni.cz/en/about-us/careers/vacancies/82175": "muni_job.html",
+    "https://www.aalto.fi/en/open-positions": "aalto_list.html",
+    "https://www.aalto.fi/en/open-positions/doctoral-researcher-textile-chemistry-0": "aalto_job.html",
+    "https://www.myscience.ch/jobs": "myscience_list.html",
+    "https://www.myscience.ch/jobs/id70755-phd_candidate_position_in_immunology_100-ck-care_ag-davos_wolfgang": "myscience_job.html",
+    "https://www.leibniz-gemeinschaft.de/karriere/stellenportal": "leibniz_list.html",
 }
 
 
@@ -292,10 +308,14 @@ class SavedHttp(Http):
         return 404, "", url
 
 
-_new_ids = ["maxplanck_jobs", "helmholtz_jobs", "cnrs_emploi", "cam_jobs", "jobrxiv", "univie_jobs", "tum_jobs",
-            "ncn_offers"]
+_new_ids = ["maxplanck_jobs", "helmholtz_jobs", "cnrs_emploi", "cam_jobs", "jobrxiv", "univie_jobs", "tum_jobs"]
 _srcs = [by_id[i] for i in _new_ids]
 assert all(s["adapter"] != "link_only" for s in _srcs)
+# NCN stays a link (bot protection); its reader settings are tested here in case that changes
+assert by_id["ncn_offers"]["adapter"] == "link_only" and by_id["ncn_offers"]["why_not"]
+_srcs.append({**by_id["ncn_offers"], "adapter": "jsonld_listing"})
+_jobrxiv_plain = dict(by_id["jobrxiv"], params={k: v for k, v in by_id["jobrxiv"]["params"].items() if k != "detail_jsonld"})
+_srcs[_new_ids.index("jobrxiv")] = _jobrxiv_plain
 R.Http = SavedHttp
 _fp2 = Profile(_tmpf / "none.yaml", dict(_tpl))
 field_link.apply(_fp2, _field)
@@ -308,7 +328,9 @@ assert all(x["status"] == "ok" for x in _st), _st
 _by_src = {}
 for p in _pos:
     _by_src.setdefault(p.source_id, []).append(p)
-    assert p.title and p.url.startswith("https://") and p.source_name and p.employer and p.country, p
+    # (jobRxiv names the employer only on the ad page, which this run does not open; see below)
+    assert p.title and p.url.startswith("https://") and p.source_name and p.country, p
+    assert p.employer or p.source_id == "jobrxiv", p
     assert p.first_seen, "date found"
 # Max Planck: the PhD offers are kept, the postdoc is not
 assert {p.title for p in _by_src["maxplanck_jobs"]} == {"PhD positions (m/f/d) | Pharmacology of ion channels"}
@@ -349,6 +371,59 @@ assert [(p.title, p.employer, p.country, p.deadline) for p in _nc] == [
      "Poland", date(2026, 12, 30))], _nc
 assert "https://www2.ncn.gov.pl/baza-ofert/?akcja=lista&miasto=Warszawa" not in SavedHttp.seen
 print("new sources ok:", len(_pos), "positions from", len(_by_src), "sources")
+
+from position_scraper.adapters.jsonld_sites import JsonLdListing
+# Round 2: sources found by the source check (pages saved on the owner's PC, cut down). A broad test field.
+_ids2 = ["uva_jobs", "uu_jobs", "csp_doctorat", "inria_jobs", "muni_jobs", "aalto_jobs", "myscience_ch", "leibniz_jobs"]
+_srcs2 = [by_id[i] for i in _ids2]
+assert all(s["adapter"] != "link_only" for s in _srcs2)
+_fp3 = Profile(_tmpf / "none.yaml", dict(_tpl))
+field_link.apply(_fp3, {"keywords": ["plant pathology", "number theory", "electronics", "visualization",
+                                     "risk assessment", "exposure", "textile chemistry", "immunology", "history"],
+                        "translations": {"electronics": ["électronique"], "history": ["Geschichtswissenschaft"]}})
+SavedHttp.seen = []
+R.Http = SavedHttp
+_pos2, _st2, _ = runner.run(_srcs2, _fp3, {**settings, "cache_dir": str(_tmpf / "c4")}, _tmpf, log=lambda m: None)
+R.Http = orig
+for x in _st2:
+    print(f"  {x['source'][:45]:45s} {x['status']:6s} read={x['read']:3d} kept={x['kept']:2d} {x['note'][:60]}")
+assert all(x["status"] == "ok" for x in _st2), _st2
+_b2 = {}
+for p in _pos2:
+    _b2.setdefault(p.source_id, []).append(p)
+    assert p.title and p.url.startswith("https://") and p.employer and p.country and p.first_seen, p
+assert set(_b2) == set(_ids2) - {"uva_jobs"}, sorted(_b2)        # the UvA page read is a postdoc: not kept
+_uva = next(x for x in _st2 if x["source"] == by_id["uva_jobs"]["name"])
+assert _uva["read"] == 1, _uva
+assert not any("assistant-professor" in u or "favorites" in u for u in SavedHttp.seen)
+_t = lambda sid: [(p.title, p.employer, p.country, p.deadline) for p in _b2[sid]]
+assert _t("uu_jobs") == [("PhD Position in Number Theory", "Universiteit Utrecht", "Netherlands", date(2027, 1, 11))], _t("uu_jobs")
+assert not any("participation-act" in u or "privacy-statement" in u for u in SavedHttp.seen), "UU pages that are not jobs"
+_uvp = JsonLdListing(by_id["uva_jobs"], SavedHttp(_tmpf / "c6", "t"), _fp3, settings).fetch()
+assert [(p.title, p.country, p.deadline) for p in _uvp] == [
+    ("Postdoctoral researcher in Molecular Plant Pathology", "Netherlands", date(2027, 1, 8))], _uvp
+_cs = _b2["csp_doctorat"][0]
+assert _cs.employer == "CNRS" and _cs.country == "France" and _cs.posted == date(2026, 12, 1) and _cs.description, _cs
+assert [(p.employer, p.country, p.deadline) for p in _b2["inria_jobs"]] == [("Inria", "France", date(2027, 4, 30))], [(p.title, p.deadline, p.description[-300:]) for p in _b2["inria_jobs"]]
+assert [(p.title, p.employer, p.country) for p in _b2["muni_jobs"]] == [("Ph.D. Fellowship", "Masaryk University", "Czechia")]
+assert _b2["muni_jobs"][0].deadline == date(2026, 12, 16)
+assert [(p.title, p.employer, p.deadline) for p in _b2["aalto_jobs"]] == [
+    ("Doctoral Researcher, Textile Chemistry", "Aalto University", _b2["aalto_jobs"][0].deadline)] and _b2["aalto_jobs"][0].deadline
+_ms = _b2["myscience_ch"][0]
+assert _ms.employer == "CK-CARE AG Schenk Research Group" and _ms.country == "Switzerland", _ms
+_lb = _b2["leibniz_jobs"][0]
+assert "Geschichtswissenschaft" in _lb.title and "Leibniz-Institut für Europäische Geschichte" in _lb.employer, _lb
+print("round 2 sources ok:", len(_pos2), "positions from", len(_b2), "sources")
+
+# jobRxiv with ad pages: employer and place come from the ad's JobPosting data
+SAVED["https://jobrxiv.org/job/lund-university-27001-doctoral-student-in-biochemistry/"] = "jobrxiv_ad.html"
+(FX2 / "jobrxiv_ad.html").exists()
+from position_scraper.adapters.feeds import Rss
+_jr = {p.title: p for p in Rss(by_id["jobrxiv"], SavedHttp(_tmpf / "c5", "t"), _fp2, settings).fetch()}
+_lund = _jr["Doctoral student in Pharmacology and Biochemistry"]
+assert _lund.employer == "Lund University" and _lund.deadline == date(2027, 1, 15) and _lund.country == "SE", _lund
+assert _jr["PhD positions (m/f/d) | Pharmacology of ion channels"].employer == ""       # page not saved: feed data stays
+print("jobRxiv ad pages ok")
 
 shutil.rmtree(tmp, ignore_errors=True)
 print("ALL OK")
