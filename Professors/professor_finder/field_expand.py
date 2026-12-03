@@ -1259,7 +1259,7 @@ def expand(cfg: dict, keywords, http, log=print, opts: dict | None = None) -> di
         meta.update(client.topics(sorted(t for t in need if "subfield" not in (meta.get(t) or {}))))
         journals = journal_step(client, searches, base, meta, opts, log)
         res["journal_evidence"] = {kw: {k: v for k, v in je.items() if k != "rows"} | {
-            "topics": [{k: r[k] for k in ("id", "name", "share", "lift", "journals", "status", "why")}
+            "topics": [{k: r.get(k) for k in ("id", "name", "share", "lift", "journals", "journal_works", "status", "why")}
                        for r in je["rows"][:40]]} for kw, je in journals.items()}
         core, core_rows, info = pick_core(searches, base, meta, opts, journals)
         res["core_rows"], res["core_info"] = core_rows, info
