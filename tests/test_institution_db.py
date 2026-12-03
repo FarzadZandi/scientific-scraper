@@ -512,6 +512,7 @@ def test_institutes_europe():
             row("01rhff309", "British Antarctic Survey", "GB", "government", ["02b5d8509"], works=15170),
             row("0innovuk0", "Innovate UK", "GB", "government, funder", ["001aqnf71"]),
             row("02gm7te43", "Norwegian Computing Center", "NO", "nonprofit", other="Norsk Regnesentral", works=1799),
+            row("03gnh5541", "Institute of Science and Technology Austria", "AT", "education, funder"),
         ])
         conn.execute("INSERT INTO eter (eter_id, country, name, category, doctorate, org_id) VALUES "
                      "('SE0001', 'SE', 'Karolinska Institutet', 'university', 'yes', ?)", (R + "056d84691",))
@@ -529,6 +530,8 @@ def test_institutes_europe():
         bas = got["British Antarctic Survey"]
         assert bas["category"] == "research institute" and bas["network"] == "UK Research and Innovation"
         assert got["Innovate UK"]["category"] == "funder"
+        ista = got["Institute of Science and Technology Austria"]
+        assert ista["category"] == "research institute" and ista["supervision_likely"] == "yes"
         nr = got["Norwegian Computing Center"]
         assert nr["category"] == "research institute" and nr["network"].startswith("Norwegian research institutes")
         # a setting adds members without code

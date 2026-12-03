@@ -1692,7 +1692,8 @@ def classify(conn, opts, tkey: str = "", log=print) -> dict:
             unis = "; ".join(by_id[p]["name"] or "" for p in parent_uni[:2])
             cat_rule = f"joint unit of {network} and {unis}: the doctorate is awarded by the university"
         if category == "research institute":
-            if is_net_member or linked_uni or e is not None or "intergovernmental" in cat_rule:
+            if is_net_member or linked_uni or e is not None or "intergovernmental" in cat_rule \
+                    or "education" in types:            # an institute of ROR type education teaches (ISTA)
                 supervision = "yes"
             elif "company" in types and "facility" not in types:
                 supervision = "no"
