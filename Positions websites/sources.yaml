@@ -170,6 +170,35 @@ sources:
   adapter: link_only
   verified: "Not yet checked"
 
+- id: inomics
+  name: INOMICS
+  country: Europe (all)
+  type: Job and PhD board for economics, business and social sciences
+  url: https://inomics.com/
+  search_url: "https://inomics.com/search?q={query}&type=phd"
+  coverage: PhD programmes, jobs and summer schools in economics and business, Europe-wide
+  access: >-
+    robots.txt allows the pages and offers an RSS feed, but the INOMICS Terms (Safety, 3b) forbid accessing its
+    sites with automated means (bots, robots, spiders, scrapers) without permission.
+  adapter: link_only
+  why_not: terms forbid automated access without permission
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03: robots.txt and Terms and Conditions read"
+
+- id: phdscanner
+  name: PhDScanner
+  country: Europe (all)
+  type: Aggregator of PhD positions (about 2,600 live positions)
+  url: https://www.phdscanner.com/
+  coverage: Funded PhD positions collected from university sites and boards
+  access: >-
+    robots.txt allows reading (Content-Signal: search=yes, ai-train=no) but disallows paging (?page=) and blocks
+    AI crawlers; the terms page needs JavaScript and could not be read. Link only until the terms are confirmed.
+  adapter: link_only
+  why_not: aggregator; terms could not be read
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03: robots.txt read; terms page not readable without JavaScript (checked again in round 3)"
+
 - id: eures
   name: EURES (European job mobility portal)
   country: Europe (all)
@@ -262,6 +291,67 @@ sources:
     generic_detail_limit: 8
     generic_detail_types: [PhD, Predoc, "WiMi (PhD possible)"]
   verified: "2026-12-03 live run: 30 ads read, 14 doctoral, 29 with deadline"
+
+- id: wissenschaftsstellen
+  name: Wissenschaftsstellen.de
+  country: Germany
+  type: Aggregator of German university and research job ads (about 10,600 ads from 557 employers)
+  url: https://wissenschaftsstellen.de/
+  coverage: Collected daily from the career pages of German universities; professorships, research staff, PhD posts
+  access: robots.txt allows everything and lists a sitemap of all job pages (sitemap-stellen.xml); no terms page beyond the Impressum
+  aggregator: true
+  adapter: sitemap_jsonld
+  params:
+    sitemaps: ["https://wissenschaftsstellen.de/sitemap-stellen.xml"]
+    url_regex: '/stelle/'
+    prefilter_needs_type: true
+    max_details: 40
+    generic_detail_limit: 10
+    generic_detail_types: [PhD, Predoc, "WiMi (PhD possible)"]
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03: robots.txt read (Allow: /, 8 sitemaps); live run pending"
+
+- id: duz_wissenschaftskarriere
+  name: DUZ Wissenschaftskarriere
+  country: Germany
+  type: Academic job board of the DUZ magazine (runs on Jobware's system)
+  url: https://wissenschaftskarriere.duz.de/
+  search_url: "https://wissenschaftskarriere.duz.de/jobsearch/?jw_presearch_keys={query}"
+  coverage: Professorships, research and science-management posts at German universities and institutes
+  access: >-
+    robots.txt disallows the job search (/jobsearch/) and query strings, and blocks AI crawlers; job pages are
+    allowed but there is no feed or full list. Link only until its terms are confirmed.
+  adapter: link_only
+  why_not: robots.txt disallows the job search; no feed or full list
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03: robots.txt read (Disallow /jobsearch/ and /*?*, Allow /jobsearch/sitemap/)"
+
+- id: zeit_stellenmarkt
+  name: ZEIT Stellenmarkt
+  country: Germany
+  type: General and academic job board of DIE ZEIT (same publisher as academics.de)
+  url: https://jobs.zeit.de/
+  coverage: Its science jobs are the academics.de ads, which this tool already reads
+  access: Same publisher and ads as academics.de; checked from the owner's PC in round 3
+  adapter: link_only
+  why_not: covered by academics.de (same publisher and ads)
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03: web tools were refused by the site; checked from the owner's PC in round 3"
+
+- id: jobware
+  name: Jobware
+  country: Germany
+  type: General job board (some research-assistant posts)
+  url: https://www.jobware.de/
+  search_url: "https://www.jobware.de/jobsuche?jw_jobname={query}"
+  coverage: General professional jobs; few doctoral posts
+  access: >-
+    robots.txt allows general pages but blocks AI crawlers and the apply and API paths; there is no official feed
+    or API (only its internal search service). Low value for PhD searches.
+  adapter: link_only
+  why_not: no official feed or API; general board
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03: robots.txt read (Disallow /api/, /apply/, /account/; AI crawlers blocked)"
 
 - id: ba_jobsuche
   name: Bundesagentur fuer Arbeit, Jobsuche (Agentur fuer Arbeit)
@@ -439,6 +529,18 @@ sources:
     generic_detail_types: [PhD, Predoc, "WiMi (PhD possible)"]
   verified: "2026-12-03 live run: sitemap lists 103 jobs; 32 pages read (28 doctoral, JobPosting microdata)"
 
+- id: wu_jobs
+  name: WU Vienna (Vienna University of Economics and Business) jobs
+  country: Austria
+  type: University job portal (rexx system)
+  url: https://jobs.wu.ac.at/
+  coverage: All WU jobs incl. praedoc posts in economics and business
+  access: robots.txt disallows the whole site for script clients (python-requests, Scrapy, wget and others), so it stays a link
+  adapter: link_only
+  why_not: robots.txt disallows script clients
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03: robots.txt read (Disallow: / for python-requests, Scrapy, wget and 14 other clients)"
+
 - id: ams_jobs
   name: AMS alle jobs (Arbeitsmarktservice)
   country: Austria
@@ -472,6 +574,102 @@ sources:
     prefilter: false
     max_details: 20
   verified: "2026-12-03 source check: list (14 jobs) and a PhD job page with JobPosting data read from the owner's PC"
+
+- id: myscience_de
+  name: myScience.de jobs
+  country: Germany
+  type: National research job portal (myScience network)
+  url: https://www.myscience.de/jobs
+  coverage: Latest research jobs in Germany (PhD, postdoc, faculty); same system as myScience.ch
+  access: Same as myScience.ch (list with links; job pages with JobPosting microdata); robots.txt allows /jobs
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.myscience.de/jobs"]
+    link_regex: '^/jobs/id\d+'
+    base_url: https://www.myscience.de
+    prefilter: false
+    max_details: 20
+  verified: "2026-12-03: robots.txt of myscience.de read (only /search, /admin and a few files disallowed; AI crawlers blocked); live run pending"
+
+- id: myscience_at
+  name: myScience.at jobs
+  country: Austria
+  type: National research job portal (myScience network)
+  url: https://www.myscience.at/jobs
+  coverage: Latest research jobs in Austria (PhD, postdoc, faculty); same system as myScience.ch
+  access: Same as myScience.ch (list with links; job pages with JobPosting microdata); robots.txt allows /jobs
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.myscience.at/jobs"]
+    link_regex: '^/jobs/id\d+'
+    base_url: https://www.myscience.at
+    prefilter: false
+    max_details: 20
+  verified: "2026-12-03: robots.txt of myscience.de read (only /search, /admin and a few files disallowed; AI crawlers blocked); live run pending"
+
+- id: myscience_be
+  name: myScience.be jobs
+  country: Belgium
+  type: National research job portal (myScience network)
+  url: https://www.myscience.be/jobs
+  coverage: Latest research jobs in Belgium (PhD, postdoc, faculty); same system as myScience.ch
+  access: Same as myScience.ch (list with links; job pages with JobPosting microdata); robots.txt allows /jobs
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.myscience.be/jobs"]
+    link_regex: '^/jobs/id\d+'
+    base_url: https://www.myscience.be
+    prefilter: false
+    max_details: 20
+  verified: "2026-12-03: robots.txt of myscience.de read (only /search, /admin and a few files disallowed; AI crawlers blocked); live run pending"
+
+- id: myscience_fr
+  name: myScience.fr jobs
+  country: France
+  type: National research job portal (myScience network)
+  url: https://www.myscience.fr/jobs
+  coverage: Latest research jobs in France (PhD, postdoc, faculty); same system as myScience.ch
+  access: Same as myScience.ch (list with links; job pages with JobPosting microdata); robots.txt allows /jobs
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.myscience.fr/jobs"]
+    link_regex: '^/jobs/id\d+'
+    base_url: https://www.myscience.fr
+    prefilter: false
+    max_details: 20
+  verified: "2026-12-03: robots.txt of myscience.de read (only /search, /admin and a few files disallowed; AI crawlers blocked); live run pending"
+
+- id: myscience_nl
+  name: myScience.nl jobs
+  country: Netherlands
+  type: National research job portal (myScience network)
+  url: https://www.myscience.nl/jobs
+  coverage: Latest research jobs in Netherlands (PhD, postdoc, faculty); same system as myScience.ch
+  access: Same as myScience.ch (list with links; job pages with JobPosting microdata); robots.txt allows /jobs
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.myscience.nl/jobs"]
+    link_regex: '^/jobs/id\d+'
+    base_url: https://www.myscience.nl
+    prefilter: false
+    max_details: 20
+  verified: "2026-12-03: robots.txt of myscience.de read (only /search, /admin and a few files disallowed; AI crawlers blocked); live run pending"
+
+- id: myscience_uk
+  name: myScience.uk jobs
+  country: United Kingdom
+  type: National research job portal (myScience network)
+  url: https://www.myscience.uk/jobs
+  coverage: Latest research jobs in United Kingdom (PhD, postdoc, faculty); same system as myScience.ch
+  access: Same as myScience.ch (list with links; job pages with JobPosting microdata); robots.txt allows /jobs
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://www.myscience.uk/jobs"]
+    link_regex: '^/jobs/id\d+'
+    base_url: https://www.myscience.uk
+    prefilter: false
+    max_details: 20
+  verified: "2026-12-03: robots.txt of myscience.de read (only /search, /admin and a few files disallowed; AI crawlers blocked); live run pending"
 
 - id: ethz_jobs
   name: ETH Zurich open positions
@@ -583,6 +781,55 @@ sources:
     generic_detail_limit: 20
     generic_detail_types: [PhD, Predoc]
   verified: "2026-12-03 source check: list (19 links) and a PhD job page with JobPosting data read from the owner's PC"
+
+- id: rug_jobs
+  name: University of Groningen vacancies
+  country: Netherlands
+  type: University job portal
+  url: https://werkenbij.rug.nl/en/all-vacancies/
+  coverage: All University of Groningen vacancies on one page (many PhD positions)
+  access: robots.txt allows everything; the list page links every vacancy
+  adapter: jsonld_listing
+  params:
+    listing_urls: ["https://werkenbij.rug.nl/en/all-vacancies/"]
+    link_regex: '^/vacature/'
+    base_url: https://werkenbij.rug.nl
+    employer: University of Groningen
+    max_details: 30
+    generic_detail_limit: 20
+    generic_detail_types: [PhD, Predoc]
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03 source check: list read from the owner's PC (many PhD vacancies); robots.txt has no rules; live run pending"
+
+- id: tudelft_jobs
+  name: TU Delft careers
+  country: Netherlands
+  type: University job portal (SAP SuccessFactors)
+  url: https://careers.tudelft.nl/
+  coverage: All TU Delft vacancies incl. PhD positions
+  access: SAP SuccessFactors career site like EPFL; robots.txt disallows only apply, account and e-mail paths
+  adapter: sitemap_jsonld
+  params:
+    sitemaps: ["https://careers.tudelft.nl/sitemap.xml"]
+    url_regex: '/job/'
+    employer: TU Delft
+    max_details: 40
+    generic_detail_limit: 25
+    generic_detail_types: [PhD, Predoc]
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03: robots.txt read (job pages allowed); live run pending"
+
+- id: wur_jobs
+  name: Wageningen University & Research vacancies
+  country: Netherlands
+  type: University and research institute job portal
+  url: https://www.wur.nl/en/jobs/phd-jobs
+  coverage: PhD jobs at WUR
+  access: robots.txt disallows only filter queries and search; the vacancy list is checked from the owner's PC in round 3
+  adapter: link_only
+  why_not: reader not built yet (list structure checked in round 3)
+  notes: Sends the owner PhD job alerts (HQ/reference/owner_alert_sources_2026-12-03.md).
+  verified: "2026-12-03: robots.txt read (Disallow /api/, filter queries, search)"
 
 - id: nationalevacaturebank
   name: Nationale Vacaturebank
