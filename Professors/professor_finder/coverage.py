@@ -12,6 +12,9 @@ At a research institute or hospital (coverage.institute_leaders, default on) a r
 an ORCID role title such as group leader, head of department or director, or the website title classes "Group
 leader or PI", "Chair or head" and "Director of research" (non-university institutes rarely give professor titles).
 International federations, societies and associations get no target.
+A person also counts for the other institutions on their papers of the last three years (the finder's "also_at",
+e.g. a Helmholtz or Fraunhofer institute next to the university OpenAlex gives as the main one): that institution's row
+shows them and they confirm its target by the same rules. They stay one row on the lists.
 
 Results of the website step (Web_complement_*.json) for the same field are merged. With web_merge: strict (the
 default until the website step is trusted on new sites) only people with a professor title whose own line or unit
@@ -612,22 +615,36 @@ class Universe:
             self.by_oa.setdefault(oid, p)
 
     def for_person(self, p) -> Place:
-        iid = str(getattr(p, "institution_id", "") or "")
+        return self.for_institution(str(getattr(p, "institution_id", "") or ""), p.institution, p.country_code,
+                                    p.institution_type, p.city or "", p.institution_homepage or "")
+
+    def for_institution(self, iid: str, name: str, cc: str, itype: str = "", city: str = "", website: str = "") -> Place:
+        iid = str(iid or "")
         if iid and iid in self.by_oa:
             return self.by_oa[iid]
-        cc = str(p.country_code or "").upper()
-        hit = self.by_name.get((cc, fold(p.institution)))
+        cc = str(cc or "").upper()
+        hit = self.by_name.get((cc, fold(name)))
         if hit is not None:
             if iid:
                 hit.openalex_ids.add(iid)
                 self.by_oa.setdefault(iid, hit)
             return hit
-        key = "openalex:" + iid if iid else "name:" + cc + ":" + fold(p.institution or "?")
+        key = "openalex:" + iid if iid else "name:" + cc + ":" + fold(name or "?")
         place = self.places.get(key) or self._add(Place(
-            key=key, name=p.institution or "?", country=cc, category=category_from(p.institution_type, p.institution),
-            city=p.city or "", website=p.institution_homepage or "", openalex_ids={iid} if iid else set(),
-            source="finder"))
+            key=key, name=name or "?", country=cc, category=category_from(itype, name), city=city, website=website,
+            openalex_ids={iid} if iid else set(), source="finder"))
         return place
+
+    def also_places(self, p, home: Place) -> list:
+        """The other institutions of a person's recent papers (finder's also_at), without their main one."""
+        out = []
+        for i in getattr(p, "also_at", None) or []:
+            if not isinstance(i, dict) or not (i.get("id") or i.get("name")):
+                continue
+            place = self.for_institution(i.get("id", ""), i.get("name", ""), p.country_code, i.get("type", ""))
+            if place is not home and place not in out:
+                out.append(place)
+        return out
 
     def for_web(self, w: dict) -> Place:
         key = str(w.get("institution_key") or "")
@@ -870,6 +887,7 @@ def build(cfg: dict, people: list, more: list, below: list, info: dict | None, o
     # count per institution
     uni = Universe(cfg, countries_run, s, log)
     uni.prefetch([p.institution_id for p in main + band] +
+                 [i.get("id", "") for p in main + band for i in getattr(p, "also_at", None) or [] if isinstance(i, dict)] +
                  [o for w in web["people"] for o in w.get("institution_openalex_ids") or []])
     uni.note_web(web["institutions"])
     for where, lst in (("main", main), ("more", band)):
@@ -884,6 +902,11 @@ def build(cfg: dict, people: list, more: list, below: list, info: dict | None, o
                 home.confirmed.setdefault(pk, (p.name, where))
             if web_ok and web_place is not home:
                 web_place.confirmed.setdefault(pk, (p.name, f"website; listed at {p.institution}"))
+            for other in uni.also_places(p, home):        # institutions on the person's recent papers
+                (other.main if where == "main" else other.more).append(p)
+                if _confirmed_by_finder(p, s, other.category):
+                    other.confirmed.setdefault(pk, (p.name, f"{where}; recent papers, listed at {p.institution}"))
+                stats["counted at a second institution"] += 1
     for w in web_only:
         place = uni.for_web(w)
         place.web_only.append(w)
@@ -893,7 +916,10 @@ def build(cfg: dict, people: list, more: list, below: list, info: dict | None, o
     # people there on the finder's own lists (or past its floors): one sign of activity
     counted = list(people) + list(more)
     for p in counted:
-        uni.for_person(p).people += 1
+        home = uni.for_person(p)
+        home.people += 1
+        for other in uni.also_places(p, home):
+            other.people += 1
     if s["active_people_from"] == "floors":
         for b in below or []:
             iid = str(b.get("institution_id") or "")

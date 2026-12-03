@@ -622,6 +622,18 @@ def test_institute_leaders():
     place = cov.Place(key="k2", name="Fraunhofer Institute for Translational Medicine and Pharmacology", country="DE",
                       category="research institute")
     assert not cov.left_out_why(place, s)
+    # a person on a university's list counts for the institute on their recent papers too (one row on the lists)
+    uni = cov.Universe({}, ["DE"], s, log=lambda _m: None)
+    p = Professor(openalex_id="A3", name="Hans Hips", group="", country_code="DE", institution="Saarland University",
+                  institution_id="I91712215", institution_type="University", rank="Professor",
+                  rank_source="ORCID role title",
+                  also_at=[{"id": "I4210124779", "name": "Helmholtz Institute for Pharmaceutical Research Saarland",
+                            "type": "Research institute"}])
+    home = uni.for_person(p)
+    others = uni.also_places(p, home)
+    assert home.category == "university" and len(others) == 1 and others[0].category == "research institute"
+    assert others[0].name.startswith("Helmholtz") and others[0] is not home
+    assert uni.also_places(Professor(openalex_id="A4", name="X", group="", country_code="DE"), home) == []
     print("institute leaders OK")
 
 

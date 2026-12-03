@@ -38,6 +38,12 @@ Supervisor score -> details for each country's best-scored people -> cap per cou
    percentile (never below broad_field_share.floor) instead of supervisor_score.field_share_full.
 Placement never uses an international federation, society or association (for example the International
 Pharmaceutical Federation): a person's country comes from their own institutions.
+Also at: every other institution in the same country on the person's papers of the last three years (OpenAlex
+affiliations), e.g. a Helmholtz institute next to the university that OpenAlex gives as the main one. The person stays
+one row; coverage counts them for those institutions too.
+Institution reserve (large fields): when the lists are full, each institution's best people (institution_reserve:
+per_university, per_institute; score at least more_candidates.min_score) are read and kept on "More candidates" even
+beyond its cap, so a big field does not hide whole institutions. Small fields, whose lists are not full, are unchanged.
 """
 from __future__ import annotations
 
@@ -88,6 +94,8 @@ PAPER_GROUP_WORKS = 1200        # expected papers per paper query (12 pages of 1
 PAPER_MAX_AUTHORS = 25          # mean authors per paper above which papers are read one person at a time
 LEAD_DEFAULTS = {"use": "auto", "min_papers": 5, "min_last_share": 0.35, "min_mean_authors": 5.0}
 BROAD_SHARE_DEFAULTS = {"use": "auto", "below": 0.35, "floor": 0.2, "min_people": 30}
+RESERVE_DEFAULTS = {"use": "auto", "per_university": 3, "per_institute": 2}
+RESERVE_NOTE = "kept for its institution (institution_reserve)"
 # International federations, societies and associations: their address says nothing about where a member works
 INTERNATIONAL_BODY = re.compile(r"\b(international|world|global|european|internationale|europaische|europeenne)\b.*"
                                 r"\b(federation|society|association|union|alliance|council|network|consortium|"
@@ -182,6 +190,7 @@ class Professor:
     papers_with_authors: int = 0
     last_author_papers: int = 0
     mean_authors: float = 0.0
+    also_at: list = field(default_factory=list)     # other institutions in the country on papers of the last 3 years
 
 
 def score_order(p: Professor) -> tuple:
@@ -265,6 +274,10 @@ class Finder:
         self.broad = {k: float(broad.get(k) if broad.get(k) is not None else BROAD_SHARE_DEFAULTS[k])
                       for k in ("below", "floor", "min_people")}
         self._cc_score_cfg: dict[str, dict] = {}
+        res_cfg = {**RESERVE_DEFAULTS, **(cfg.get("institution_reserve") or {})}
+        self.reserve_mode = _mode(res_cfg.get("use", "auto"))
+        self.reserve = {"University": max(0, int(res_cfg.get("per_university") or 0)),
+                        "other": max(0, int(res_cfg.get("per_institute") or 0))}
         # one-day mode: the author lists of topic batches that hold only adjacent or subfield topics are
         # not read (people who publish only there have no core-topic paper and score low)
         self.list_on = [not (self.one_day and self.tiered and bp[0] == 0) for bp in self.batch_parts]
@@ -514,6 +527,46 @@ class Finder:
         last = "; ".join(f"{i['display_name']} ({i['country_code']})" for i in lki[:2]) or "none"
         return self._best(recent, a), f"{RECENT_PLACEMENT} (last known: {last})"
 
+    def _also_at(self, a: dict, cc: str, main_id: str) -> list[dict]:
+        """Other institutions in the country on the person's papers of the last three years (no federations)."""
+        y1 = int(self.cfg["to_year"])
+        out, seen = [], {main_id}
+        for af in a.get("affiliations") or []:
+            i = af.get("institution") or {}
+            iid = short_id(i.get("id"))
+            if not iid or iid in seen or str(i.get("country_code") or "").upper() != cc:
+                continue
+            if not any(isinstance(y, int) and y >= y1 - 2 for y in af.get("years") or []) or is_international_body(i):
+                continue
+            seen.add(iid)
+            out.append({"id": iid, "name": i.get("display_name") or "",
+                        "type": TYPE_LABELS.get(i.get("type") or "", i.get("type") or "")})
+        return out[:6]
+
+    def reserve_k(self, inst_type: str) -> int:
+        """How many of an institution's best people the institution reserve keeps (0: companies and the like)."""
+        if inst_type == "University":
+            return self.reserve["University"]
+        if inst_type in ("Research institute", "Research institute / non-profit", "Healthcare", "Government"):
+            return self.reserve["other"]
+        return 0
+
+    def _reserved(self, people: list, taken: set) -> list:
+        """Each institution's best people (by score, at least more_candidates.min_score) who are not in `taken`."""
+        if self.reserve_mode == "never":
+            return []
+        by_inst = defaultdict(list)
+        for p in people:
+            if p.institution_id and p.supervisor_score >= self.more_min:
+                by_inst[p.institution_id].append(p)
+        out = []
+        for lst in by_inst.values():
+            lst.sort(key=score_order)
+            for p in lst[:self.reserve_k(lst[0].institution_type)]:
+                if id(p) not in taken:
+                    out.append(p)
+        return sorted(out, key=score_order)
+
     def _window_works(self, a: dict) -> int:
         y0, y1 = int(self.cfg["from_year"]), int(self.cfg["to_year"])
         return sum(c["works_count"] for c in a.get("counts_by_year") or [] if y0 <= c["year"] <= y1)
@@ -553,6 +606,8 @@ class Finder:
         p.supervisor_score, p.score_parts, penalties = scoring.supervisor_score(
             x, self._cc_score_cfg.get(p.country_code, self.score_cfg))
         p.why_listed = scoring.why_listed(x, penalties)
+        if p.also_at:
+            p.why_listed += "; also at " + ", ".join(i["name"] for i in p.also_at[:3]) + f" (papers {self.recent_label})"
 
     @staticmethod
     def _role_class(role_title: str) -> str:
@@ -775,6 +830,7 @@ class Finder:
         p.field_share_weighted = round(share_w, 3)
         p.institution_source = note
         p.recent_works = self._recent_works(a)
+        p.also_at = self._also_at(a, cc, p.institution_id)
         p.found_by = " + ".join(k for k in FOUND_ORDER if k in found)
         p.rank, p.rank_source = seniority("", p.h_index, p.first_year, p.works_count)
         p.fit, themes = fit_score(p.top_topics, self.fit_compiled)
@@ -883,12 +939,20 @@ class Finder:
         cands.sort(key=score_order)
         n_keep = self.keep_count(cap)
         keep = cands if not n_keep else cands[:n_keep]
+        if len(keep) < len(cands) and self.more_max and self.reserve_mode != "never":
+            extra = self._reserved(cands, {id(p) for p in keep})
+            for p in extra:
+                p._reserved = True
+            if extra:
+                keep = sorted(keep + extra, key=score_order)
+                st["reserved_kept"] = len(extra)
         for pos, p in enumerate(cands, 1):
             if p.openalex_id in self.watch:
                 self._w(p.openalex_id, f"{cc}: placed at {p.institution}, first score {p.supervisor_score} "
                                        f"(#{pos} of {len(cands)})" + ("" if pos <= len(keep) else
                                        ", below the line (papers and ORCID not read)"))
-        for p in cands[len(keep):]:     # nobody who passed the floors is lost: they are listed below the line
+        kept_ids = {id(p) for p in keep}
+        for p in (p for p in cands if id(p) not in kept_ids):   # nobody who passed the floors is lost: below the line
             self.below.append(self._below_row(p, "first score below the best "
                                               f"{len(keep):,} of the country (papers and ORCID not read)"))
         st.update(authors_in_lists=len(set(counts) | profile_ids), placed=placed, passed=len(cands), kept=len(keep),
@@ -1025,7 +1089,9 @@ class Finder:
             except BudgetExhausted as exc:
                 self._stopped(exc)
         if en.get("orcid", True):
-            orcid_todo = {cc: lst[: self.orcid_count(self.country_stats[cc]["cap"])] for cc, lst in kept.items()}
+            orcid_todo = {cc: lst[: self.orcid_count(self.country_stats[cc]["cap"])]
+                          + [p for p in lst[self.orcid_count(self.country_stats[cc]["cap"]):] if getattr(p, "_reserved", False)]
+                          for cc, lst in kept.items()}
             people = [p for lst in orcid_todo.values() for p in lst if p.orcid]
             self.log(f"ORCID records to read (free; everyone who can reach the main list or 'More candidates'): "
                      f"{len(people):,}")
@@ -1083,6 +1149,18 @@ class Finder:
                 final = sorted((read + [p for p in final if not p.details_read])[:cap], key=score_order)
             main = {id(p) for p in final}
             more = [p for p in everyone if id(p) not in main and p.supervisor_score >= self.more_min][:self.more_max]
+            pool = [p for p in everyone if id(p) not in main and p.supervisor_score >= self.more_min]
+            if len(pool) > len(more) and self.more_max and self.reserve_mode != "never":   # full lists: a large field
+                extra = self._reserved(everyone, main | {id(p) for p in more})
+                for p in extra:
+                    p._reserved = True
+                    p.why_listed += "; " + RESERVE_NOTE
+                more = more + extra
+                st["reserved_more"] = len(extra)
+                if extra:
+                    self.log(f"{countries.name(cc)}: {len(extra):,} more candidates kept for their institution "
+                             f"(each institution's best {self.reserve['University']} per university, "
+                             f"{self.reserve['other']} per institute or hospital; institution_reserve)")
             for p in more:
                 p.list_band = "More candidates"
             self.more.extend(more)

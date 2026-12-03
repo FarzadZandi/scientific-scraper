@@ -85,9 +85,15 @@ class FakeHttp:
                                  "field": {"id": f"https://openalex.org/fields/{f}", "display_name": fn}}
                                 for (sf, sn), (f, fn) in sorted(seen)]}
         if path == "/sources":
-            assert p["filter"] == "type:journal" and "topics" in p["select"]
+            assert p["filter"].startswith("type:journal") and "topics" in p["select"]
+            if "display_name.search:" in p["filter"]:          # the name search, largest journals first
+                assert p.get("sort") == "works_count:desc"
+                query = p["filter"].split("display_name.search:", 1)[1]
+                found = OA.get("sources", {}).get(query, [])
+            else:
+                found = OA.get("general_sources", {}).get(p["search"], [])
             out = []
-            for src in OA.get("sources", {}).get(p["search"], []):
+            for src in found:
                 topics = []
                 for tid, count in src["topics"]:
                     t = topic_obj(tid)
@@ -658,6 +664,8 @@ PHARMA_OA = {
             {"id": "S4", "name": "Alimentary Pharmacology & Therapeutics", "works": 15000,
              "topics": [["T909", 9000], ["T903", 500]]},
             {"id": "S5", "name": "Pharmacy Practice", "works": 2000, "topics": [["T901", 900]]},
+            # too small to count (journal_min_works)
+            {"id": "S6", "name": "Pharmacology Letters", "works": 400, "topics": [["T903", 300]]},
         ],
     },
     "topic_authors": {"T901": [["A1", 5]], "T902": [["A1", 3]], "T907": [["A2", 6]], "T908": [["A2", 4]],
@@ -714,7 +722,11 @@ def test_lab_field_journals():
     assert fe.stem("pharmaceutical") == fe.stem("pharmaceutics") == "pharmaceut"
     assert fe.stem("pharmacology") == fe.stem("pharmacological") != fe.stem("pharmacy")
     assert fe.names_keyword("pharmaceutical science", "European Journal of Pharmaceutical Sciences")
+    assert fe.names_keyword("pharmaceutical", "Acta Pharmaceutica") and fe.names_keyword("pharmaceutical science",
+                                                                                        "Journal of Pharmaceutical Sciences")
     assert not fe.names_keyword("pharmacology", "Pharmacy Practice")
+    assert not fe.names_keyword("pharmacy", "British Journal of Pharmacology")
+    assert not fe.names_keyword("pharmaceutical science", "International Journal of Pharmaceutics")
     print("broad lab words: journal evidence and topic groups OK")
 
 

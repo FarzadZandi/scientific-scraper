@@ -640,7 +640,7 @@ print("2n OK: auto journals on the anchor topics")
 
 # ---------------------------------------------------------------- 2o. main list, 'More candidates', below the line
 fi, c, log = world_finder("core_journals_only: false\nmin_supervisor_score: 40\nmore_candidates:\n  min_score: 20\n"
-                          "  max_per_country: 1\n", countries=("DE",), cap=3, bands=True)
+                          "  max_per_country: 1\ninstitution_reserve: {use: never}\n", countries=("DE",), cap=3, bands=True)
 people = fi.run()
 st = fi.country_stats["DE"]
 assert all(p.supervisor_score >= 40 for p in people) and len(people) <= 3
@@ -751,6 +751,40 @@ narrow = [Professor(openalex_id=f"Y{i}", name=f"Q {i}", group="", country_code="
 fi._broad_share("DE", narrow)
 assert "DE" not in fi._cc_score_cfg, "a focused field keeps full marks at field_share_full"
 print("2r OK: last authors in lab fields, research leaders, federations, broad field share")
+
+# ---------------------------------------------------------------- 2s. also at: institutes on recent papers
+lab.add_inst("I3", "Helmholtz Institute for Pharmaceutical Research Saarland", "DE", "facility")
+lab.authors["A801"]["affiliations"].append({"institution": lab.dehydrate("I3"), "years": [2025, 2026]})
+lab.authors["A801"]["affiliations"].append({"institution": lab.dehydrate("I2"), "years": [2025]})   # a federation
+lab.authors["A802"]["affiliations"].append({"institution": lab.dehydrate("I3"), "years": [2015]})   # too long ago
+fi, c, log = world_finder("core_journals_only: false\n", countries=("DE",), world=lab)
+got = by_name(fi.run())
+assert [i["id"] for i in got["Lea Lead"].also_at] == ["I3"] and got["Lea Lead"].institution_id == "I1"
+assert got["Lea Lead"].also_at[0]["type"] == "Research institute"
+assert "also at Helmholtz Institute for Pharmaceutical Research Saarland" in got["Lea Lead"].why_listed
+assert got["Paul Post"].also_at == [], "an institution on papers of 2015 is not recent"
+assert to_dicts([got["Lea Lead"]])[0]["also_at"][0]["name"].startswith("Helmholtz")
+print("2s OK: also at (recent paper affiliations)")
+
+# ---------------------------------------------------------------- 2t. institution reserve in large fields
+from professor_finder.finder import RESERVE_NOTE  # noqa: E402
+full = "core_journals_only: false\nmin_supervisor_score: 0\nmore_candidates: {min_score: 0, max_per_country: 1}\n"
+fi, c, log = world_finder(full, countries=("DE",), cap=1, bands=True)
+people = fi.run()
+on_lists = {p.name for p in people} | {p.name for p in fi.more}
+reserved = [p for p in fi.more if RESERVE_NOTE in p.why_listed]
+assert reserved and fi.country_stats["DE"]["reserved_more"] == len(reserved), [p.name for p in fi.more]
+assert {"Lars Lowshare", "Hanna Humanist"} <= on_lists, on_lists       # the best at the institute and at Münster
+assert any("kept for their institution" in m for m in log)
+fi2, c, log2 = world_finder(full + "institution_reserve: {use: never}\n", countries=("DE",), cap=1, bands=True)
+fi2.run()
+assert len(fi2.more) == 1 and not fi2.country_stats["DE"].get("reserved_more")
+# a small field (lists not full) is unchanged
+fi3, c, log3 = world_finder("core_journals_only: false\nmin_supervisor_score: 0\n", countries=("DE",), cap=0, bands=True)
+fi3.run()
+assert not fi3.country_stats["DE"].get("reserved_more") and not any(RESERVE_NOTE in p.why_listed for p in fi3.more)
+assert fi.reserve_k("University") == 3 and fi.reserve_k("Research institute") == 2 and fi.reserve_k("Company") == 0
+print("2t OK: institution reserve")
 
 print("OK")
 shutil.rmtree(tmp, ignore_errors=True)

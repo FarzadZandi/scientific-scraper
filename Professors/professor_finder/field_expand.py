@@ -20,10 +20,12 @@ the output folder, with the keys blanked out). Settings: field_expansion in prof
    text because papers use it as an adjective ("non-pharmacological treatment"), while the
    discipline's own papers rarely say it. So for a broad keyword, and for a keyword that names an
    OpenAlex field or subfield, the topics also come from the journals named after the keyword
-   (OpenAlex sources whose name holds every word of the keyword; at most journal_max, largest
-   first; only journals with a top topic in the keyword's fields). A topic is core when it holds at
-   least min_share of these journals' works (each journal counts the same), min_lift times its
-   usual share, and appears in at least journal_min_journals of them. Topics of a broad keyword weigh
+   (OpenAlex sources whose name holds every word of the keyword, also in plural or close forms such
+   as Sciences or Pharmaceutics; searched by name, largest first; at least journal_min_works works;
+   at most journal_max; only journals with a top topic in the keyword's fields). A topic is core when
+   it holds at least min_share of these journals' works (a journal counts with the square root of its
+   size, so big journals count more without one of them deciding alone), min_lift times its usual
+   share, and appears in at least journal_min_journals of them. Topics of a broad keyword weigh
    broad_weight to core_floor, unless no specific keyword gave core topics; then they are the centre
    of the field (core_floor to 1). A broad keyword with journal evidence no longer borrows the other
    keywords' subfields.
@@ -119,7 +121,7 @@ DEFAULTS = {
     # subfield; always = every keyword; never = off
     "journal_evidence": "auto",
     "journal_max": 15,
-    "journal_min_works": 300,
+    "journal_min_works": 1000,
     "journal_min_journals": 2,
     "journal_top_topics": 10,       # a journal is used when one of its top topics is in the keyword's fields
 }
@@ -316,11 +318,23 @@ def stems(text: str) -> list[str]:
     return [stem(t) for t in re.findall(r"[a-z]+", fold(plain(text))) if t not in STOP_WORDS and len(t) >= 3]
 
 
+CLOSE_FORM_MIN = 8      # a stem this long also matches longer forms that start with it (pharmaceut- in Pharmaceutica)
+
+
+def _same_word(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    return len(short) >= CLOSE_FORM_MIN and long_.startswith(short)
+
+
 def names_keyword(keyword: str, name: str) -> bool:
-    """Every word of the keyword appears (as the same stem) in the name: "pharmaceutical science" names
-    "European Journal of Pharmaceutical Sciences"; "pharmacology" does not name "Pharmacy Practice"."""
+    """Every word of the keyword appears in the name, in the same or a close form: "pharmaceutical science" names
+    "European Journal of Pharmaceutical Sciences" and "Acta Pharmaceutica Sciencia"; "pharmacology" does not name
+    "Pharmacy Practice" (pharmac- is too short to stand for pharmacolog-)."""
     k = set(stems(keyword))
-    return bool(k) and k <= set(stems(name))
+    n = set(stems(name))
+    return bool(k) and all(any(_same_word(w, x) for x in n) for w in k)
 
 
 def slug(keywords, limit: int = 48) -> str:
@@ -399,10 +413,17 @@ class Client:
         return {"total": total, "groups": groups, "form": form}
 
     def sources(self, query: str):
-        """Journals found by OpenAlex's source search, with their top topics; None when OpenAlex did not answer."""
-        data = self.oa("/sources", {"search": plain(query), "filter": "type:journal", "per-page": 50,
-                                    "select": "id,display_name,works_count,is_core,topics"})
-        return None if data is None else (data.get("results") or [])
+        """Journals whose name matches the keyword (OpenAlex name search, largest first), with their top topics;
+        the general source search fills in when the name search finds nothing. None when OpenAlex did not answer."""
+        sel = "id,display_name,works_count,is_core,topics"
+        data = self.oa("/sources", {"filter": f"type:journal,display_name.search:{plain(query)}",
+                                    "sort": "works_count:desc", "per-page": 100, "select": sel})
+        found = None if data is None else (data.get("results") or [])
+        if not found:
+            more = self.oa("/sources", {"search": plain(query), "filter": "type:journal", "per-page": 50, "select": sel})
+            if more is not None:
+                found = (found or []) + (more.get("results") or [])
+        return found
 
     def taxonomy(self) -> list[dict]:
         """OpenAlex fields and subfields: [{kind, id, name, field_id, field}]."""
@@ -598,13 +619,16 @@ def journal_evidence(keyword: str, found: list | None, target_fields: set, base:
     out["journals"] = [{k: c[k] for k in ("id", "name", "works", "is_core")} for c in used]
     if not n:
         return out
-    share, seen, info = defaultdict(float), Counter(), {}
+    share, seen, info, counts = defaultdict(float), Counter(), {}, defaultdict(int)
+    weight = {c["id"]: math.sqrt(c["works"]) for c in used}
+    wsum = sum(weight.values()) or 1.0
     for c in used:
         for t in c["topics"]:
             tid = short_id(t.get("id"))
             if not tid.startswith("T"):
                 continue
-            share[tid] += int(t.get("count") or 0) / c["works"] / n
+            share[tid] += int(t.get("count") or 0) / c["works"] * weight[c["id"]] / wsum
+            counts[tid] += int(t.get("count") or 0)
             seen[tid] += 1
             info.setdefault(tid, {"name": t.get("display_name") or "", **place(t)})
     need = min(opts["journal_min_journals"], n) if n >= 3 else 1
@@ -619,7 +643,7 @@ def journal_evidence(keyword: str, found: list | None, target_fields: set, base:
         if not ok:
             why += (f" (needs {pct(opts['min_share'])}, {opts['min_lift']:g}x and {need} journals)")
         rows.append({"keyword": keyword, "id": tid, "name": info[tid]["name"], "share": share[tid], "lift": lift,
-                     "journals": seen[tid], "status": "keep" if ok else "drop", "why": why, "rel": share[tid] / top
+                     "journals": seen[tid], "journal_works": counts[tid], "status": "keep" if ok else "drop", "why": why, "rel": share[tid] / top
                      if top else 0.0, **{k: info[tid][k] for k in ("subfield_id", "subfield", "field_id", "field")}})
     kept = [r for r in rows if r["status"] == "keep"]
     for r in kept[opts["max_core_per_keyword"]:]:
