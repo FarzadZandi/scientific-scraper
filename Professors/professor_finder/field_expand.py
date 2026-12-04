@@ -413,17 +413,31 @@ class Client:
         return {"total": total, "groups": groups, "form": form}
 
     def sources(self, query: str):
-        """Journals whose name matches the keyword (OpenAlex name search, largest first), with their top topics;
-        the general source search fills in when the name search finds nothing. None when OpenAlex did not answer."""
+        """Journals whose name holds the keyword, with their top topics, largest first. OpenAlex's name search
+        matches words exactly ("pharmaceutical science" misses "...Pharmaceutical Sciences"), so it runs for the
+        whole keyword and for each of its (at most 3) longest words; names_keyword() then keeps the journals that
+        hold every word in some form. The general source search fills in when the name searches find nothing.
+        None when OpenAlex did not answer."""
         sel = "id,display_name,works_count,is_core,topics"
-        data = self.oa("/sources", {"filter": f"type:journal,display_name.search:{plain(query)}",
-                                    "sort": "works_count:desc", "per-page": 100, "select": sel})
-        found = None if data is None else (data.get("results") or [])
+        words = [w for w in re.findall(r"[^\W\d_]+", plain(query)) if len(w) >= 4 and fold(w) not in STOP_WORDS]
+        terms = list(dict.fromkeys([plain(query)] + sorted(words, key=lambda w: (-len(w), w))[:3]))
+        found, answered = {}, False
+        for term in terms:
+            data = self.oa("/sources", {"filter": f"type:journal,display_name.search:{term}",
+                                        "sort": "works_count:desc", "per-page": 200 if term != plain(query) else 100,
+                                        "select": sel})
+            if data is None:
+                continue
+            answered = True
+            for src in data.get("results") or []:
+                found.setdefault(src.get("id"), src)
         if not found:
             more = self.oa("/sources", {"search": plain(query), "filter": "type:journal", "per-page": 50, "select": sel})
             if more is not None:
-                found = (found or []) + (more.get("results") or [])
-        return found
+                answered = True
+                for src in more.get("results") or []:
+                    found.setdefault(src.get("id"), src)
+        return list(found.values()) if answered else None
 
     def taxonomy(self) -> list[dict]:
         """OpenAlex fields and subfields: [{kind, id, name, field_id, field}]."""

@@ -650,6 +650,8 @@ PHARMA_OA = {
         # a discipline name in text: mostly adjectives in clinical papers, the best topic holds only 3%
         "pharmacology": {"total": 10000, "groups": [["T903", 310], ["T906", 300], ["T909", 260], ["T907", 200],
                                                     ["T908", 150], ["T910", 900], ["T911", 900]]},
+        "pharmaceutical science": {"total": 6000, "groups": [["T901", 400], ["T904", 300], ["T910", 900],
+                                                             ["T911", 900]]},
     },
     "name_hits": {},
     "sources": {
@@ -666,6 +668,23 @@ PHARMA_OA = {
             {"id": "S5", "name": "Pharmacy Practice", "works": 2000, "topics": [["T901", 900]]},
             # too small to count (journal_min_works)
             {"id": "S6", "name": "Pharmacology Letters", "works": 400, "topics": [["T903", 300]]},
+        ],
+        # OpenAlex's name search matches words exactly: the phrase finds only the singular "Science" titles ...
+        "pharmaceutical science": [
+            {"id": "S20", "name": "Journal of Applied Pharmaceutical Science", "works": 4000,
+             "topics": [["T909", 1500], ["T904", 300]]},
+            {"id": "S21", "name": "Pharmaceutical Science Today", "works": 300, "topics": [["T904", 100]]},
+        ],
+        # ... and the word finds the big "Sciences" journals (and Pharmaceutics titles, which lack "science")
+        "pharmaceutical": [
+            {"id": "S22", "name": "Journal of Pharmaceutical Sciences", "works": 28000,
+             "topics": [["T904", 6000], ["T905", 5000], ["T906", 2000]]},
+            {"id": "S23", "name": "European Journal of Pharmaceutical Sciences", "works": 9700,
+             "topics": [["T904", 2000], ["T905", 1500], ["T906", 900]]},
+            {"id": "S24", "name": "International Journal of Pharmaceutics", "works": 40000,
+             "topics": [["T905", 9000], ["T904", 8000]]},
+            {"id": "S20", "name": "Journal of Applied Pharmaceutical Science", "works": 4000,
+             "topics": [["T909", 1500], ["T904", 300]]},
         ],
     },
     "topic_authors": {"T901": [["A1", 5]], "T902": [["A1", 3]], "T907": [["A2", 6]], "T908": [["A2", 4]],
@@ -710,6 +729,16 @@ def test_lab_field_journals():
             core = {c["id"]: c for c in res["core"]}
             assert {"T907", "T908", "T906"} <= set(core) and core["T908"]["weight"] == 1.0, core
             assert any(c["anchor"] for c in core.values())
+
+            # a phrase: the journals of its words count too, in plural and close forms, the big ones most
+            res = fe.expand(cfg, ["pharmaceutical science"], FakeHttp(), log=QUIET)
+            je = res["journal_evidence"]["pharmaceutical science"]
+            names = [j["name"] for j in je["journals"]]
+            assert names[:2] == ["Journal of Pharmaceutical Sciences", "European Journal of Pharmaceutical Sciences"], names
+            assert "International Journal of Pharmaceutics" not in names and "Pharmaceutical Science Today" not in names
+            core = {c["id"]: c for c in res["core"]}
+            assert {"T904", "T905"} <= set(core) and core["T904"]["weight"] == 1.0, sorted(core)
+            assert "T909" not in core, "one small journal's own topic does not lead the field"
 
             # switched off: the old behaviour (a broad word alone adds nothing)
             cfg2 = dict(cfg, field_expansion={"journal_evidence": False})
